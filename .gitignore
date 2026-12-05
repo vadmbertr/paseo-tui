@@ -1,0 +1,6 @@
+*.log
+.DS_Store
+.release-docker
+dist
+node_modules
+demo.mp4

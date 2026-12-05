@@ -1,0 +1,22 @@
+paseo-tui
+Copyright 2026 Achintya
+
+paseo-tui is a client for Paseo (https://paseo.sh) and talks to it through the
+@getpaseo/client SDK.
+
+paseo-tui is derived from Patteo (https://github.com/achintya-7/patteo),
+Apache License 2.0, Copyright 2026 Achintya.
+
+Parts of the code follow the structure and behavior of the Paseo app
+(https://github.com/getpaseo/paseo), Apache License 2.0, Copyright Mohamed Boudra:
+  - the timeline reducer (src/paseo/timeline.ts)
+  - the agent question form logic (src/ui/modals/question-model.ts)
+  - the sidebar and workspace tab models (src/ui/sidebar/model.ts, src/ui/workspace/tabs-model.ts)
+
+Parts of the presentation logic and some theme definitions are ported from
+OpenCode (https://github.com/anomalyco/opencode), MIT License:
+  - the one-line tool call rendering (src/ui/agent/tool-format.ts)
+  - the timeline row styling (src/ui/agent/TimelineItem.tsx)
+
+Third-party runtime dependencies keep their own licenses: OpenTUI (MIT), React (MIT),
+zustand (MIT), beautiful-mermaid (MIT).

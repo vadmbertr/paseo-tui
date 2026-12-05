@@ -1,0 +1,39 @@
+# screen 132x38 · 07-diff
+
+ ⠋ New session                   +
+
+  ┃                                                                                         New session - 2026-12-03T15:36:08.
+  ┃  ount from 1 to 20, one number per line, then say DONE./diff                            370Z
+  ┃
+                                                                                            MCP
+                                                                                            • xerj                      Connected
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Seaglass Alpha Free OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ■■■■■⬝⬝⬝ esc interrupt                              shift+tab agents  ctrl+p commands    /tmp/ocrun/s132-153502

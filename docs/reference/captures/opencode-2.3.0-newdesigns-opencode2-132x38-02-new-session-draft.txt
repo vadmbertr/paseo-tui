@@ -1,0 +1,39 @@
+# screen 132x38 · 03-new-session-draft
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ▄
+                                               █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█
+                                               █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀
+                                               ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀
+
+                                                      /update to install v2.4.4
+
+                             ┃
+                             ┃  ix the bug in the parser module
+                             ┃
+                             ┃  Build · Seaglass Alpha Free OpenCode
+                             ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                             /tmp/ocrun/h132-153140                    shift+tab agents  ctrl+p commands
+
+
+
+
+
+
+
+
+
+
+  ⊙ 1 MCP /mcps                                                                                                              2.3.0q

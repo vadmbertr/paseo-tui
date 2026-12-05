@@ -1,0 +1,51 @@
+{
+  "name": "paseo-tui",
+  "version": "1.0.0",
+  "description": "paseo-tui: a fast, keyboard-first terminal client for Paseo",
+  "license": "Apache-2.0",
+  "author": "Achintya",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vadmbertr/paseo-tui.git"
+  },
+  "homepage": "https://github.com/vadmbertr/paseo-tui",
+  "bugs": {
+    "url": "https://github.com/vadmbertr/paseo-tui/issues"
+  },
+  "type": "module",
+  "private": true,
+  "bin": {
+    "paseo-tui": "dist/paseo-tui"
+  },
+  "scripts": {
+    "dev": "bun src/index.tsx",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit -p .",
+    "check:runtime": "bun scripts/check-runtime.ts",
+    "check:stress": "bun scripts/stress.tsx",
+    "build": "bun build --compile --minify ./src/index.tsx --outfile dist/paseo-tui",
+    "check:e2e": "bun scripts/e2e-agent.ts",
+    "package": "bun scripts/package.ts",
+    "screenshots": "bun scripts/screenshots.tsx",
+    "demo": "vhs docs/demo.tape && bun scripts/demo-gif.ts"
+  },
+  "dependencies": {
+    "@getpaseo/client": "0.17.4",
+    "@getpaseo/protocol": "0.17.4",
+    "@opentui/core": "0.9.7",
+    "@opentui/react": "0.9.7",
+    "beautiful-mermaid": "1.1.3",
+    "react": "^19.3.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/react": "^19.3.0"
+  },
+  "peerDependencies": {
+    "typescript": "^7.0.2"
+  },
+  "patchedDependencies": {
+    "@opentui/core@0.9.7": "patches/@opentui%2Fcore@0.9.7.patch"
+  }
+}
