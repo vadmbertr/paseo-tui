@@ -1,28 +1,28 @@
 class PaseoTui < Formula
   desc "Fast, keyboard-first terminal client for Paseo"
   homepage "https://github.com/vadmbertr/paseo-tui"
-  version "0.4.0"
+  version "1.0.0"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/vadmbertr/paseo-tui/releases/download/v0.4.0/paseo-tui-darwin-arm64.tar.gz"
-      sha256 "69a13a42140590a053b2152b9e5b89598de648f5af96ebb769202db7bacfb3e0"
+      url "https://github.com/vadmbertr/paseo-tui/releases/download/v1.0.0/paseo-tui-darwin-arm64.tar.gz"
+      sha256 "b6bc589230e1b18ff8e7b992be9b7676592e953cb9c0e4daa5ab67ce407122d5"
     end
     on_intel do
-      url "https://github.com/vadmbertr/paseo-tui/releases/download/v0.4.0/paseo-tui-darwin-x64.tar.gz"
-      sha256 "e855cdf65274d38ae23aef6b5ec1816e69def63681564a56aa6f755bf14a1335"
+      url "https://github.com/vadmbertr/paseo-tui/releases/download/v1.0.0/paseo-tui-darwin-x64.tar.gz"
+      sha256 "1ac5a54e8f59bb975767aec8bbf6657594576a26f29dede10751554dc936ea37"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/vadmbertr/paseo-tui/releases/download/v0.4.0/paseo-tui-linux-arm64.tar.gz"
-      sha256 "0a9f2fa4597e5a204f3556c271864e9001b0762e04c12fa0094076fac7baa012"
+      url "https://github.com/vadmbertr/paseo-tui/releases/download/v1.0.0/paseo-tui-linux-arm64.tar.gz"
+      sha256 "4cc5cdc0aceaec37fdb10c0b1c900d2782eaf450f49b0333ef74e94fb2dc7706"
     end
     on_intel do
-      url "https://github.com/vadmbertr/paseo-tui/releases/download/v0.4.0/paseo-tui-linux-x64.tar.gz"
-      sha256 "4760aed4340242065a0237b2b86ff054bd36ef295b23a7b306b9c6520b5bbccb"
+      url "https://github.com/vadmbertr/paseo-tui/releases/download/v1.0.0/paseo-tui-linux-x64.tar.gz"
+      sha256 "a4d139acb6267cd0e6e6771b0e4b6f5fa6cf15188c77a1218a6bc9aa9ec5b790"
     end
   end
 

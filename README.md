@@ -54,7 +54,7 @@ Type `/` in the input box to browse commands (`Tab` completes a command name). C
 | `/status` | Show connection details, session settings, and token usage |
 | `/router` | Check router status, run diagnostics, or clear cooldowns when `paseo-router` is installed (`/router status`, `/router doctor`, `/router reset`) |
 | `/index` | View or update the code search index when XERJ is installed (`/index [path]`) |
-| `/emissions` | View energy and emissions estimates when the EcoLogits plugin is installed |
+| `/emissions` | View climate, energy, water, and mineral footprint estimates when the `paseo-ecologits` plugin is installed |
 | `/connect` | Switch or add a Paseo server |
 | `/themes`, `/settings` | Preview and switch themes, or open settings |
 | `/help`, `/exit` | Show all shortcuts and commands, or quit `paseo-tui` |

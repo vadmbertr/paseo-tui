@@ -286,6 +286,11 @@ export class HostRuntime {
     return this.api.daemon.invokePluginRpc("paseo-box-router", "router.configure", { agentId, ...patch });
   }
 
+  /** Fetches the multi-criteria environmental footprint report from the `paseo-ecologits` plugin. */
+  emissionsReport(): Promise<unknown> {
+    return this.api.daemon.invokePluginRpc("paseo-ecologits", "ecologits.report", {});
+  }
+
   setModel(agentId: string, modelId: string | null) {
     return this.api.daemon.setAgentModel(agentId, modelId);
   }
