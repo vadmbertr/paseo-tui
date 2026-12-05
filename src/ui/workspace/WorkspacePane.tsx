@@ -1,7 +1,7 @@
 import { useKeyboard } from "@opentui/react";
 import type { TextareaRenderable } from "@opentui/core";
 import { viewShouldIgnore } from "../../keyboard/dispatch";
-import { createQuickAgent } from "../../keyboard/commands";
+import { createQuickAgent, defaultStartDirectory } from "../../keyboard/commands";
 import { handleEscapeInterrupt, isSessionRunning } from "../../paseo/prompt-queue";
 import { useEffect, useRef, useState } from "react";
 import { useApp, useSession, useSettings, useUi } from "../../stores/context";
@@ -12,6 +12,7 @@ import { AgentView } from "../agent/AgentView";
 import { DiffView } from "../changes/DiffView";
 import { FileView } from "../explorer/FileView";
 import { Composer, SlashMenu } from "../agent/Composer";
+import { composerHandle } from "../agent/composer-handle";
 import { CdMenu, useCdAutocomplete } from "../agent/cd-complete";
 import { parseSlash, slashCompletion, slashMatches, slashQuery, visibleSlash } from "../agent/slash";
 import { InlinePrompt, pendingRequests } from "../agent/InlinePrompt";
@@ -23,10 +24,11 @@ import * as T from "./tabs-model";
 import { useSelectedWorkspace } from "./use-workspace";
 import { tabsKey } from "../../stores/ui";
 
-const WORDMARK = [
-  "█▀▀█ █▀▀█ █▀▀▀ █▀▀▀ █▀▀█",
-  "█▄▄█ █▄▄█ ▀▀▀█ █▀▀  █  █",
-  "█    █  █ █▄▄█ █▄▄▄ ▀▀▀▀",
+export const WORDMARK = [
+  "█▀▀█                    ",
+  "█  █ ▄▄▄▄ ▄▄▄▄ ▄▄▄▄ ▄▄▄▄",
+  "█▀▀▀ ▄▄▄█ █▄▄▄ █▄▄█ █  █",
+  "█    █▄▄█ ▄▄▄█ █▄▄▄ █▄▄█",
 ];
 
 export function WorkspacePane({ width, height }: { width: number; height: number }) {
@@ -149,7 +151,7 @@ export function WorkspacePane({ width, height }: { width: number; height: number
     </box>
   );
 
-  if (!workspace) {
+  if (!host) {
     return frame(
       <box flexGrow={1} alignItems="center" justifyContent="center" flexDirection="column">
         <text fg={t.muted}>{"Select a workspace"}</text>
@@ -157,33 +159,33 @@ export function WorkspacePane({ width, height }: { width: number; height: number
     );
   }
 
-  const activeAgent = tabs.active ? host?.agents[tabs.active] : undefined;
+  const activeAgent = workspace && tabs.active ? host?.agents[tabs.active] : undefined;
   const contentHeight = Math.max(3, height - 3);
   // A pending permission or question takes the bottom prompt slot itself (OpenCode v2).
-  const showInline = !dockOpen && pendingRequests(host ?? undefined, tabs.active ?? undefined).length > 0;
+  const showInline = !!workspace && !dockOpen && pendingRequests(host ?? undefined, tabs.active ?? undefined).length > 0;
   // A diff takes over the pane; Esc in the DiffView clears it.
-  if (diffPath && host) {
+  if (workspace && diffPath && host) {
     return frame(<DiffView hostId={host.config.id} workspaceId={workspace.id} width={inner} height={Math.max(3, height - 1)} />);
   }
-  if (filePath && host) {
+  if (workspace && filePath && host) {
     return frame(<FileView hostId={host.config.id} workspaceId={workspace.id} width={inner} height={Math.max(3, height - 1)} />);
   }
 
-  // Home view when no session tab is open: centered wordmark + ┃ prompt block.
-  if (tabs.tabs.length === 0) {
+  // Home view when no workspace exists yet or no session tab is open: centered wordmark + ┃ prompt block.
+  if (!workspace || tabs.tabs.length === 0) {
     const homeWidth = Math.min(76, inner);
     return frame(
       <box flexGrow={1} alignItems="center" justifyContent="center" flexDirection="column">
         {height >= 14 ? (
-          <box flexDirection="column" alignItems="center" marginBottom={2}>
+          <box flexDirection="column" alignItems="flex-start" marginBottom={2}>
             {WORDMARK.map((row, i) => (
               <text key={i} fg={t.text} wrapMode="none">{row}</text>
             ))}
           </box>
         ) : null}
-        {dockOpen && host
+        {dockOpen && host && workspace
           ? <SessionDock hostId={host.config.id} workspaceId={workspace.id} agentId="" width={homeWidth} />
-          : <HomeComposer workspace={workspace} width={homeWidth} />}
+          : <HomeComposer workspace={workspace} defaultCwd={defaultStartDirectory()} width={homeWidth} />}
       </box>,
     );
   }
@@ -251,7 +253,15 @@ function DockOrComposer(props: { hostId: string; workspaceId: string; agentId: s
 }
 
 /** Centered home prompt: ┃ block; Enter starts a session with your defaults and sends. */
-function HomeComposer({ workspace, width }: { workspace: { workspaceDirectory?: string | null; projectRootPath?: string | null; title?: string | null; id: string }; width: number }) {
+function HomeComposer({
+  workspace,
+  defaultCwd,
+  width,
+}: {
+  workspace: { workspaceDirectory?: string | null; projectRootPath?: string | null; title?: string | null; id: string } | null;
+  defaultCwd: string;
+  width: number;
+}) {
   const t = useTheme();
   const { ui, store, runtimes, settings, quit } = useApp();
   const hostId = useSession((s) => s.activeHostId);
@@ -268,7 +278,7 @@ function HomeComposer({ workspace, width }: { workspace: { workspaceDirectory?: 
   };
   const slashCtx = { ui, store, runtimes, settings, quit };
   const slashList = visibleSlash(slashCtx);
-  const baseDir = workspace.workspaceDirectory ?? workspace.projectRootPath ?? null;
+  const baseDir = workspace ? (workspace.workspaceDirectory ?? workspace.projectRootPath ?? defaultCwd) : defaultCwd;
   const cd = useCdAutocomplete({
     hostId,
     baseDir,
@@ -286,6 +296,28 @@ function HomeComposer({ workspace, width }: { workspace: { workspaceDirectory?: 
     ref.current?.setText("");
     sync();
   };
+  composerHandle.hasText = () => focused && !!ref.current?.plainText.length;
+  composerHandle.clear = clear;
+  composerHandle.insert = (text: string) => {
+    ref.current?.insertText(text);
+    sync();
+  };
+  composerHandle.setText = (text: string) => {
+    if (!ref.current) return;
+    ref.current.setText(text);
+    ref.current.cursorOffset = text.length;
+    sync();
+  };
+  composerHandle.consumesEscape = () => focused && (slashPick.current !== null || cd.hasPick());
+  useEffect(() => {
+    return () => {
+      composerHandle.hasText = () => false;
+      composerHandle.clear = () => {};
+      composerHandle.insert = () => {};
+      composerHandle.setText = () => {};
+      composerHandle.consumesEscape = () => false;
+    };
+  }, []);
   const submit = async () => {
     if (busy.current) return;
     const raw = ref.current?.plainText ?? "";
@@ -325,7 +357,7 @@ function HomeComposer({ workspace, width }: { workspace: { workspaceDirectory?: 
     busy.current = true;
     clear();
     try {
-      await createQuickAgent({ ui, store, runtimes, settings }, text || undefined);
+      await createQuickAgent({ ui, store, runtimes, settings }, text || undefined, workspace ? undefined : defaultCwd);
     } finally {
       busy.current = false;
     }
@@ -404,7 +436,7 @@ function HomeComposer({ workspace, width }: { workspace: { workspaceDirectory?: 
   const defaultThinking = defaults.thinkingOptionId ?? "high";
   const defaultPerm = roleLabel.toLowerCase() === "plan" ? "ask" : "full-access";
   const meta = truncate([roleLabel, `${provider}/${model}`, defaultThinking, defaultPerm].filter(Boolean).join(" · "), Math.max(8, width - 4));
-  const cwd = workspace.workspaceDirectory ?? workspace.projectRootPath ?? workspace.title ?? workspace.id;
+  const cwd = workspace ? (workspace.workspaceDirectory ?? workspace.projectRootPath ?? workspace.title ?? workspace.id) : defaultCwd;
   const right = "shift+tab agents  ctrl+p commands";
   const left = truncate(cwd, Math.max(8, width - 2 - right.length));
   return (

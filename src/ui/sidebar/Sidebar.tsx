@@ -89,8 +89,7 @@ export function Sidebar({ height, width, overlay = false, onClose }: { height: n
       if (row.primaryWorkspaceId) {
         ui.actions.selectWorkspace(hostId, row.primaryWorkspaceId);
         if (overlay) onClose?.();
-        const hasTab = !!ui.getState().tabs[tabsKey(hostId, row.primaryWorkspaceId)]?.active;
-        ui.actions.setFocus(hasTab ? "composer" : "main");
+        setTimeout(() => ui.actions.setFocus("composer"), 0);
       } else {
         ui.actions.toggleCollapsed(row.key);
       }
@@ -98,7 +97,7 @@ export function Sidebar({ height, width, overlay = false, onClose }: { height: n
     else {
       ui.actions.selectWorkspace(hostId, row.workspaceId);
       if (overlay) onClose?.();
-      if (focusMain) ui.actions.setFocus("main");
+      if (focusMain) setTimeout(() => ui.actions.setFocus("composer"), 0);
     }
   };
 
@@ -184,9 +183,7 @@ export function Sidebar({ height, width, overlay = false, onClose }: { height: n
         return;
       case "escape":
         if (!overlay) {
-          const ws = ui.getState().selectedWorkspace[hostId];
-          const hasTab = !!ws && !!ui.getState().tabs[tabsKey(hostId, ws)]?.active;
-          return ui.actions.setFocus(hasTab ? "composer" : "main");
+          return ui.actions.setFocus(ui.getState().pickerOpen ? "main" : "composer");
         }
         return;
     }

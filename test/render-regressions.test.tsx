@@ -31,11 +31,11 @@ describe("render regressions", () => {
       } as any]);
       state.store.actions.setAgents("h", [{ ...agent, workspaceId: "w1", archivedAt: null }]);
 
-      // Start with NO workspace selected so WorkspacePane takes its initial !workspace branch.
+      // Start with NO workspace selected so WorkspacePane takes its initial !workspace start-chat branch.
       const t = await testRender(<AppRoot state={state} />, { width: 132, height: 32 });
       await Bun.sleep(20);
       await t.renderOnce();
-      expect(t.captureCharFrame()).toContain("Select a workspace");
+      expect(t.captureCharFrame()).toContain("Ask anything");
 
       // Now select a session from the right sidebar.
       state.ui.actions.selectWorkspace("h", "w1");

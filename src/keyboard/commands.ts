@@ -9,6 +9,7 @@
  * key or a `leader+…` chord (`ctrl+x`, then one key — see dispatch.ts).
  */
 import { isDelegatedAgent, PARENT_AGENT_ID_LABEL, PARENT_SERVER_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { homedir } from "node:os";
 import type { ScrollBoxRenderable } from "@opentui/core";
 import type { RuntimeManager } from "../paseo/runtime-manager";
 import type { PaseoAgent } from "@getpaseo/client";
@@ -167,16 +168,51 @@ export function routerEffectiveThinking(agent: PaseoAgent | undefined): string |
   return undefined;
 }
 
+/** Default directory for the start chat before any workspace exists on the host. */
+export function defaultStartDirectory(): string {
+  try {
+    const cwd = process.cwd();
+    if (cwd && cwd.startsWith("/")) return cwd;
+  } catch {
+    // Current directory may be unavailable; fall back to home.
+  }
+  return homedir();
+}
+
+export function hasLiveWorkspaces(
+  host: { workspaces: Record<string, { archivingAt?: string | null }> } | null | undefined,
+): boolean {
+  return !!host && Object.values(host.workspaces).some((w) => !w.archivingAt);
+}
+
 /** Creates a session tab right away from `agentDefaults` (defaulting to `router` Orchestrator when available). */
-export async function createQuickAgent(c: Pick<CommandCtx, "ui" | "store" | "runtimes"> & { settings?: SettingsStore }, prompt?: string) {
-  const { hostId, workspaceId } = selection(c);
-  if (!hostId || !workspaceId) {
+export async function createQuickAgent(
+  c: Pick<CommandCtx, "ui" | "store" | "runtimes"> & { settings?: SettingsStore },
+  prompt?: string,
+  fallbackCwd?: string,
+) {
+  const { hostId, host, workspaceId: selectedWorkspaceId } = selection(c);
+  if (!hostId) {
     c.ui.actions.toast("Select a workspace first", "error");
     return;
   }
   const runtime = c.runtimes.get(hostId);
   if (!runtime) return;
   try {
+    let workspaceId = selectedWorkspaceId;
+    if (!workspaceId) {
+      const cwd = fallbackCwd ?? defaultStartDirectory();
+      const existing = Object.values(host?.workspaces ?? {}).find(
+        (w) => !w.archivingAt && (w.workspaceDirectory === cwd || w.projectRootPath === cwd),
+      );
+      if (existing) {
+        workspaceId = existing.id;
+      } else {
+        const opened = await runtime.openFolder(cwd, false);
+        workspaceId = opened.id;
+      }
+      c.ui.actions.selectWorkspace(hostId, workspaceId);
+    }
     const d = c.settings?.getState().settings.agentDefaults ?? {};
     const list = usableProviders(await runtime.providers());
     const preferred = d.provider ?? (list.some((p) => p.provider === "router") ? "router" : undefined);
@@ -351,13 +387,14 @@ export const COMMANDS: Command[] = [
       });
     } },
 
-  // Enter opens the composer only from the conversation: in the sidebar it opens a workspace.
-  { id: "composer.focusEnter", title: "Write a message", group: "Agent", keys: ["return"], hidden: true, when: (c) => hasAgent(c) && c.ui.getState().focus === "main", run: (c) => {
+  // Enter opens the composer from the main pane (conversation or start chat); in the sidebar it opens a workspace.
+  { id: "composer.focusEnter", title: "Write a message", group: "Agent", keys: ["return"], hidden: true, when: (c) => !!selection(c).hostId && !c.ui.getState().pickerOpen && c.ui.getState().focus === "main", run: (c) => {
     setTimeout(() => c.ui.actions.setFocus("composer"), 0);
   } },
 
   { id: "agent.newQuick", title: "New session", group: "Agent", keys: ["leader+n"], inComposer: true,
-    when: (c) => !!selection(c).workspaceId, run: (c) => void createQuickAgent(c) },
+    when: (c) => !!selection(c).hostId,
+    run: (c) => void createQuickAgent(c) },
   { id: "agent.new", title: "New session with options…", group: "Agent", keys: [],
     run: (c) => c.ui.actions.openModal(selection(c).workspace ? { kind: "newAgent" } : { kind: "addFolder", thenAgent: true }) },
   { id: "agent.list", title: "Switch session…", group: "Agent", keys: ["leader+l"],

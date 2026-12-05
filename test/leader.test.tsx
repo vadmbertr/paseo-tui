@@ -240,9 +240,14 @@ describe("ctrl+c and ctrl+d semantics", () => {
 // ── The empty-workspace home prompt ────────────────────────────────────────────
 import { testRender } from "@opentui/react/test-utils";
 import { AppContext } from "../src/stores/context";
-import { WorkspacePane } from "../src/ui/workspace/WorkspacePane";
+import { WORDMARK, WorkspacePane } from "../src/ui/workspace/WorkspacePane";
 
 test("an empty workspace shows an always-focused home prompt; Enter starts a session and sends", async () => {
+  expect(WORDMARK).toHaveLength(4);
+  expect(WORDMARK[0]?.trimEnd()).toBe("█▀▀█"); // uppercase P cap rises above lowercase aseo
+  expect(WORDMARK[1]).toBe("█  █ ▄▄▄▄ ▄▄▄▄ ▄▄▄▄ ▄▄▄▄"); // uniform x-height across a, s, e, o
+  expect(WORDMARK[3]).toEndWith("█▄▄█"); // o matches full lowercase baseline height of a, s, e
+
   const origError = console.error;
   console.error = () => {};
   try {
@@ -266,6 +271,138 @@ test("an empty workspace shows an always-focused home prompt; Enter starts a ses
     expect(h.calls.created).toEqual([{ workspaceId: "w", config: { provider: "claude/haiku", modeId: "auto" }, prompt: "hello" }]); // mode falls back to the provider default
     expect(h.ui.getState().tabs[tabsKey("h", "w")]?.active).toBe("new-1");
     expect(h.ui.getState().focus).toBe("composer");
+    t.renderer.destroy();
+  } finally {
+    console.error = origError;
+  }
+});
+
+test("when no workspace exists yet, shows start chat at default location and only opens workspace on session start", async () => {
+  const origError = console.error;
+  console.error = () => {};
+  try {
+    const store = createSessionStore();
+    store.actions.addHost({ id: "h", label: "h", url: "ws://x/ws" });
+    store.actions.setActiveHost("h");
+    store.actions.setWorkspaces("h", []);
+    const ui = createUiStore();
+    const settings = createSettingsStore({ ...DEFAULT_SETTINGS, agentDefaults: { provider: "claude", model: "haiku" } }, [], { persist: false });
+    const opened: { path: string; create: boolean }[] = [];
+    const created: unknown[] = [];
+    const runtimes = {
+      get: () => ({
+        openFolder: async (path: string, create: boolean) => {
+          opened.push({ path, create });
+          store.actions.upsertWorkspace("h", { id: "w-default", projectId: "p", workspaceDirectory: path, title: "default", status: "idle" } as never);
+          return { id: "w-default" };
+        },
+        createAgent: async (opts: unknown) => {
+          created.push(opts);
+          return { id: "new-default-1" };
+        },
+        providers: async () => ({ entries: [{ provider: "claude", label: "Claude", modes: [{ id: "auto", label: "Auto" }] }] }),
+      }),
+    } as never;
+
+    const t = await testRender(
+      <AppContext.Provider value={{ ui, store, runtimes, settings, quit: () => {} } as never}>
+        <box width={90} height={22}><WorkspacePane width={90} height={22} /></box>
+      </AppContext.Provider>,
+      { width: 90, height: 22 },
+    );
+    await t.renderOnce();
+    const initialFrame = t.captureCharFrame();
+    const lines = initialFrame.split("\n");
+    const capRow = lines.find((l) => l.includes("█▀▀█"));
+    const xRow = lines.find((l) => l.includes("█  █ ▄▄▄▄ ▄▄▄▄ ▄▄▄▄ ▄▄▄▄"));
+    expect(capRow?.indexOf("█▀▀█")).toBe(xRow?.indexOf("█  █"));
+    expect(initialFrame).toContain("█    █▄▄█ ▄▄▄█ █▄▄▄ █▄▄█");
+    expect(initialFrame).toContain("Ask anything");
+    expect(initialFrame).not.toContain("Select a workspace");
+    // Default location is NOT added as a workspace merely by opening the TUI.
+    expect(opened).toEqual([]);
+    expect(ui.getState().selectedWorkspace.h).toBeUndefined();
+
+    // Initiating a session opens the default location as a workspace and starts the session.
+    for (const ch of "start here") t.mockInput.pressKey(ch);
+    await Bun.sleep(20);
+    await t.renderOnce();
+    t.mockInput.pressEnter();
+    await Bun.sleep(30);
+    await t.renderOnce();
+
+    expect(opened).toEqual([{ path: process.cwd(), create: false }]);
+    expect(ui.getState().selectedWorkspace.h).toBe("w-default");
+    expect(created).toEqual([{ workspaceId: "w-default", config: { provider: "claude/haiku", modeId: "auto" }, prompt: "start here" }]);
+    expect(ui.getState().tabs[tabsKey("h", "w-default")]?.active).toBe("new-default-1");
+    t.renderer.destroy();
+  } finally {
+    console.error = origError;
+  }
+});
+
+test("when a workspace without sessions already exists and nothing is selected, start chat still shows and focuses cleanly", async () => {
+  const origError = console.error;
+  console.error = () => {};
+  try {
+    const store = createSessionStore();
+    store.actions.addHost({ id: "h", label: "h", url: "ws://x/ws" });
+    store.actions.setActiveHost("h");
+    store.actions.setProjects("h", [{ projectId: "p", projectDisplayName: "EmptyProj" } as never]);
+    store.actions.setWorkspaces("h", [
+      { id: "w-empty", projectId: "p", workspaceDirectory: "/workspace/empty-proj", title: "empty-proj", status: "idle" } as never,
+    ]);
+    store.actions.setAgents("h", []);
+    const ui = createUiStore();
+    const settings = createSettingsStore({ ...DEFAULT_SETTINGS, agentDefaults: { provider: "claude", model: "haiku" } }, [], { persist: false });
+    const opened: { path: string; create: boolean }[] = [];
+    const created: unknown[] = [];
+    const runtimes = {
+      get: () => ({
+        openFolder: async (path: string, create: boolean) => {
+          opened.push({ path, create });
+          store.actions.upsertWorkspace("h", { id: "w-cwd", projectId: "p2", workspaceDirectory: path, title: "cwd", status: "idle" } as never);
+          return { id: "w-cwd" };
+        },
+        createAgent: async (opts: unknown) => {
+          created.push(opts);
+          return { id: "new-empty-1" };
+        },
+        providers: async () => ({ entries: [{ provider: "claude", label: "Claude", modes: [{ id: "auto", label: "Auto" }] }] }),
+      }),
+    } as never;
+
+    const { AppRoot } = await import("../src/app-root");
+    const t = await testRender(<AppRoot state={{ ui, store, runtimes, settings }} />, { width: 132, height: 28 });
+    await Bun.sleep(25);
+    await t.renderOnce();
+
+    // Even with an existing sessionless workspace and no selectedWorkspace, start chat is shown & focused.
+    const initial = t.captureCharFrame();
+    expect(initial).toContain("Ask anything");
+    expect(initial).not.toContain("Select a workspace");
+    expect(ui.getState().focus).toBe("composer");
+    expect(opened).toEqual([]);
+
+    // Selecting that sessionless workspace from the sidebar focuses HomeComposer so typing works right away.
+    ui.actions.setFocus("sidebar");
+    await Bun.sleep(20);
+    await t.renderOnce();
+    t.mockInput.pressEnter();
+    await Bun.sleep(30);
+    await t.renderOnce();
+    expect(ui.getState().selectedWorkspace.h).toBe("w-empty");
+    expect(ui.getState().focus).toBe("composer");
+    expect(t.captureCharFrame()).toContain("/workspace/empty-proj");
+
+    for (const ch of "hi empty") t.mockInput.pressKey(ch);
+    await Bun.sleep(20);
+    await t.renderOnce();
+    t.mockInput.pressEnter();
+    await Bun.sleep(30);
+    await t.renderOnce();
+    expect(created).toEqual([{ workspaceId: "w-empty", config: { provider: "claude/haiku", modeId: "auto" }, prompt: "hi empty" }]);
+    expect(opened).toEqual([]); // reused selected workspace without opening default cwd
     t.renderer.destroy();
   } finally {
     console.error = origError;

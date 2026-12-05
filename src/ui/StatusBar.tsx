@@ -17,11 +17,7 @@ export function StatusBar() {
   // The OpenCode-style prompt block carries its own footer; the bar is for the other focuses.
   const modal = useUi((s) => s.modal);
   const dock = useUi((s) => s.dock);
-  const pickerShown = useUi((s) => {
-    if (s.pickerOpen) return true;
-    const ws = host ? s.selectedWorkspace[host.config.id] : undefined;
-    return !ws || !(s.tabs[tabsKey(host!.config.id, ws)]?.tabs.length);
-  });
+  const pickerShown = useUi((s) => s.pickerOpen);
   const agents = host ? Object.values(host.agents).filter((a) => !a.archivedAt) : [];
   const running = agents.filter((a) => a.status === "running").length;
   const permissions = agents.reduce((n, a) => n + (a.pendingPermissions?.length ?? 0), 0);

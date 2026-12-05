@@ -180,10 +180,7 @@ function WorkspaceTreeOverlay() {
   const drawerWidth = Math.min(42, Math.max(28, width - 8));
   const close = () => {
     ui.actions.closeModal();
-    const hostId = store.getState().activeHostId;
-    const ws = hostId ? ui.getState().selectedWorkspace[hostId] : undefined;
-    const hasTab = !!hostId && !!ws && !!ui.getState().tabs[tabsKey(hostId, ws)]?.active;
-    ui.actions.setFocus(hasTab ? "composer" : "main");
+    ui.actions.setFocus(ui.getState().pickerOpen ? "main" : "composer");
   };
   return (
     <>

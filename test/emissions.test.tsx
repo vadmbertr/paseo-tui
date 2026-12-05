@@ -128,9 +128,10 @@ test("EmissionsModal fetches standalone via paseo-ecologits plugin RPC, scrolls,
       return frame;
     };
     const fullRefs = [
-      "full wired phone charge at wall ~20 Wh · glass of water 250 mL",
-      "100 km ~24 kg CO2 tailpipe/car",
-      "one-way economy ~400 kg CO2e/person (excl. contrails/non-CO2)",
+      "Ref: full phone charge ~20 Wh",
+      "glass of water 250 mL",
+      "gasoline car 100 km ~24 kg CO2",
+      "Paris–NY one-way economy ~400 kg CO2e/person",
     ];
     checkFrame(...fullRefs, "↑↓ scroll", "12–14 mWh", "3.2–3.8 mL", "3.8–4.2 µg Sb", "Turns (est./obs.)");
     expect(t.captureCharFrame()).not.toContain("zeta/extra-4");
@@ -141,7 +142,7 @@ test("EmissionsModal fetches standalone via paseo-ecologits plugin RPC, scrolls,
     await act(async () => { t.resize(48, 10); });
     await t.renderOnce();
     const narrow = checkFrame("Total 24h: 1.2–1.4 gCO2e / 12–14 mWh", "Total 7d: 3–3.4 gCO2e / 34–38 mWh",
-      "Total 30d: 4.2–4.8 gCO2e / 46–52 mWh", "~20 Wh", "~24 kg CO2 tailpipe", "~400 kg CO2e/person", "esc close");
+      "Total 30d: 4.2–4.8 gCO2e / 46–52 mWh", "~20 Wh", "glass 250 mL", "~24 kg CO2", "~400 kg CO2", "esc close");
     expect(narrow).not.toContain("zeta/extra");
 
     await act(async () => { t.resize(100, 30); });

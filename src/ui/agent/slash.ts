@@ -13,7 +13,7 @@ import type { RuntimeManager } from "../../paseo/runtime-manager";
 import { timelineKey, type SessionStore } from "../../stores/session";
 import { tabsKey, type UiStore } from "../../stores/ui";
 import type { SettingsStore } from "../../stores/settings";
-import { confirmDeleteAgent, createQuickAgent, selection } from "../../keyboard/commands";
+import { confirmDeleteAgent, createQuickAgent, defaultStartDirectory, selection } from "../../keyboard/commands";
 import { currentAgent } from "../../paseo/agents";
 import { currentPermissions, permissionLabel, setPermissions } from "../../paseo/permissions";
 import { normalizeFolderPath } from "../modals/AddFolderModal";
@@ -102,7 +102,6 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     title: "Start a new session",
     hint: "opens router orchestrator with default model & reasoning",
     run: async (c) => {
-      if (!active(c).workspace) return c.ui.actions.openModal({ kind: "addFolder", thenAgent: true });
       await createQuickAgent(c);
     },
   },
@@ -330,7 +329,10 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     argHint: "[path]",
     run: async (c, args) => {
       const sel = active(c);
-      const baseDir = sel.agent?.cwd ?? sel.workspace?.workspaceDirectory ?? sel.workspace?.projectRootPath ?? undefined;
+      const baseDir = sel.agent?.cwd
+        ?? sel.workspace?.workspaceDirectory
+        ?? sel.workspace?.projectRootPath
+        ?? (!sel.workspaceId ? defaultStartDirectory() : undefined);
       const raw = args?.trim();
       if (!raw) {
         const dir = baseDir || homedir();
@@ -452,7 +454,8 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     title: "List skills & instructions in play",
     hint: "workspace AGENTS.md and skill dirs",
     run: (c) => {
-      const cwd = active(c).agent?.cwd ?? active(c).workspace?.workspaceDirectory;
+      const sel = active(c);
+      const cwd = sel.agent?.cwd ?? sel.workspace?.workspaceDirectory ?? defaultStartDirectory();
       const found: string[] = [];
       const scan = (dir: string, label: string) => {
         if (!existsSync(dir)) return;

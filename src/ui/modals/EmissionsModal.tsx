@@ -12,14 +12,17 @@ import { Overlay, overlayInner } from "./Overlay";
 
 const run = promisify(execFile);
 const modalWidth = 96;
-const reportLabel = "Estimated LLM footprint (EcoLogits; not measured)";
+const reportLabel = "Estimated LLM footprint (EcoLogits)";
 
 const references = [
-  ["Scale: full wired phone charge at wall ~20 Wh · glass of water 250 mL",
-    "Ref: full wired phone at wall ~20 Wh · water 250 mL", "Ref: phone ~20 Wh · water 250 mL"],
-  ["Scale: gasoline car 100 km ~24 kg CO2 tailpipe/car", "Ref: gas car 100km ~24 kg CO2 tailpipe", "Ref: car/100km ~24kg CO2"],
-  ["Scale: Paris–NY one-way economy ~400 kg CO2e/person (excl. contrails/non-CO2)",
-    "Ref: Paris–NY 1-way ~400 kg CO2e/person", "Ref Paris–NY ~400kg CO2e"],
+  ["Ref: full phone charge ~20 Wh",
+    "Ref: phone charge ~20 Wh", "Ref: phone ~20 Wh"],
+  ["     glass of water 250 mL", 
+    "     glass 250 mL", "     glass 250 mL"],
+  ["     gasoline car 100 km ~24 kg CO2 ", 
+    "     gas car 100km ~24 kg CO2", "     car/100km ~24kg CO2"],
+  ["     Paris–NY one-way economy ~400 kg CO2e/person",
+    "     Paris–NY 1-way ~400 kg CO2e/person", "     Paris–NY ~400kg CO2"],
 ];
 
 export function EmissionsModal() {
@@ -36,11 +39,13 @@ export function EmissionsModal() {
   const table = useMemo(() => report && formatEmissionsReport(report, inner), [report, inner]);
   const fits = (line: string) => Bun.stringWidth(line) <= inner;
   const fit = (line: string) => truncate(line, inner);
-  const combined = "Scale refs: phone ~20 Wh · water 250 mL · car/100 km ~24 kg CO2 · Paris–NY ~400 kg CO2e/person";
-  const pair = "Scale refs: phone ~20 Wh · water 250 mL · car/100 km ~24 kg CO2";
+  const combined = "Scale refs: phone ~20 Wh · glass 250 mL · car/100 km ~24 kg CO2 · Paris–NY ~400 kg CO2e";
+  const pair = "Scale refs: phone ~20 Wh · glass 250 mL · car/100 km ~24 kg CO2";
   const refs = references.map((options) => options.find(fits) ?? fit(options[options.length - 1]!));
+  const trio = ["Ref: phone ~20 Wh · glass 250 mL", refs[2]!, refs[3]!];
   const legend = (body < 8 && fits(combined) ? [combined]
-    : body < 8 && fits(pair) ? [pair, refs[2]!] : refs).slice(0, body);
+    : body < 8 && fits(pair) ? [pair, refs[3]!]
+    : body < 7 && trio.every(fits) ? trio : refs).slice(0, body);
   const available = body - legend.length;
   const rowHeight = table?.linesPerRow ?? 2;
   const fixedGridRows = 1 + rowHeight;
@@ -59,7 +64,6 @@ export function EmissionsModal() {
     : report === null ? "Emissions report unavailable (install paseo-ecologits on the daemon)" : "Loading emissions report…";
   const showStatus = !!status && extras > 0;
   const metadata = extras - Number(showStatus);
-  const note = "Proxy estimates, not measurements (EcoLogits multi-criteria)";
   const keys = page > 0 && last > 0 ? "↑↓ scroll · r refresh · esc close" : "r refresh · esc close";
   const title = !table && !showStatus ? status : table?.title ?? reportLabel;
 
@@ -127,7 +131,6 @@ export function EmissionsModal() {
       {showStatus ? <text fg={report === null ? t.error : t.muted} wrapMode="none">{fit(status)}</text> : null}
       <box flexGrow={1} />
       {legend.map((line, i) => <text key={i} fg={t.muted} wrapMode="none">{line}</text>)}
-      {metadata >= 2 && fits(note) ? <text fg={t.muted} wrapMode="none">{note}</text> : null}
     </Overlay>
   );
 }
