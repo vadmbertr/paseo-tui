@@ -1,0 +1,39 @@
+# screen 132x38 · 10-model-picker
+
+
+
+
+
+
+
+
+
+
+
+
+                                        Search models                                    esc
+
+                                        Z.AI Coding Plan
+                                        GLM-5.4
+                                        GLM-5.3-Flash
+                                        GLM-5.3
+
+                                        Free
+                                    ┃ ▪ Seaglass Alpha Free
+                             ┃          Tidepool Alpha Free
+                             ┃  Ask     Hy4 flash Free
+                             ┃          Iceman Free
+                             ┃  Buil    Flint 40B Free
+                             ╹▀▀▀▀▀▀    DeepSeek V4.1 Flash Free                                ▀▀▀▀▀▀▀▀
+                             /tmp/oc    …                                                       commands
+
+
+                                        connect integration ctrl+a           favorite ctrl+f
+
+
+
+
+
+
+
+  ⊙ 1 MCP /mcps                                                                                                              2.3.0

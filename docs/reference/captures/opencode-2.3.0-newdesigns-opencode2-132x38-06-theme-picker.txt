@@ -1,0 +1,39 @@
+# screen 132x38 · 13-theme-picker
+
+
+
+
+
+
+
+
+
+
+
+
+                                        Search themes                                    esc
+
+                                        mercury
+                                        monokai
+                                        nightowl
+                                        nord
+                                        one-dark
+                                        opencode
+                                    ┃ ▪ opencode2
+                             ┃          orng
+                             ┃  Ask     osaka-jade
+                             ┃          palenight
+                             ┃  Buil    rosepine
+                             ╹▀▀▀▀▀▀    solarized                                               ▀▀▀▀▀▀▀▀
+                             /tmp/oc    …                                                       commands
+
+
+
+
+
+
+
+
+
+
+  ⊙ 1 MCP /mcps                                                                                                              2.3.0

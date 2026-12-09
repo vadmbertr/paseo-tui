@@ -1,0 +1,171 @@
+{
+  "populated": {
+    "label": "Estimated LLM footprint (EcoLogits; not measured)",
+    "units": { "co2e": "gCO2e", "energy": "kWh", "water": "L", "adpe": "gSbeq" },
+    "generatedAt": "2026-11-27T14:32:07.000Z",
+    "windows": [
+      { "id": "day", "label": "last 24 hours", "since": "2026-11-26T14:32:07.000Z" },
+      { "id": "week", "label": "last 7 days", "since": "2026-11-20T14:32:07.000Z" },
+      { "id": "month", "label": "last 30 days", "since": "2026-10-28T14:32:07.000Z" },
+      { "id": "year", "label": "last year", "since": "2025-11-27T14:32:07.000Z" }
+    ],
+    "byModel": [
+      {
+        "providerID": "zeta",
+        "modelID": "large",
+        "day": {
+          "estimatedTurns": 1,
+          "co2eGrams": { "min": 1.2, "max": 1.4 },
+          "energyKWh": { "min": 0.000012, "max": 0.000014 },
+          "waterLiters": { "min": 0.0032, "max": 0.0038 },
+          "adpeGramsSb": { "min": 0.0000038, "max": 0.0000042 }
+        },
+        "week": {
+          "estimatedTurns": 2,
+          "co2eGrams": { "min": 2.4, "max": 2.8 },
+          "energyKWh": { "min": 0.000024, "max": 0.000028 },
+          "waterLiters": { "min": 0.0064, "max": 0.0076 },
+          "adpeGramsSb": { "min": 0.0000076, "max": 0.0000084 }
+        },
+        "month": {
+          "estimatedTurns": 3,
+          "co2eGrams": { "min": 3.6, "max": 4.2 },
+          "energyKWh": { "min": 0.000036, "max": 0.000042 },
+          "waterLiters": { "min": 0.0096, "max": 0.011 },
+          "adpeGramsSb": { "min": 0.000011, "max": 0.000013 }
+        },
+        "year": {
+          "estimatedTurns": 10,
+          "co2eGrams": { "min": 12, "max": 14 },
+          "energyKWh": { "min": 0.00012, "max": 0.00014 },
+          "waterLiters": { "min": 0.032, "max": 0.038 },
+          "adpeGramsSb": { "min": 0.000038, "max": 0.000042 }
+        }
+      },
+      {
+        "providerID": "alpha",
+        "modelID": "超-long-abcdefghijklmnopqrstuvwxyz-0123456789",
+        "day": {
+          "estimatedTurns": 0,
+          "co2eGrams": { "min": 0, "max": 0 },
+          "energyKWh": { "min": 0, "max": 0 },
+          "waterLiters": { "min": 0, "max": 0 },
+          "adpeGramsSb": { "min": 0, "max": 0 }
+        },
+        "week": {
+          "estimatedTurns": 1,
+          "co2eGrams": { "min": 0.6, "max": 0.6 },
+          "energyKWh": { "min": 0.00001, "max": 0.00001 },
+          "waterLiters": { "min": 0.002, "max": 0.002 },
+          "adpeGramsSb": { "min": 0.000002, "max": 0.000002 }
+        },
+        "month": {
+          "estimatedTurns": 1,
+          "co2eGrams": { "min": 0.6, "max": 0.6 },
+          "energyKWh": { "min": 0.00001, "max": 0.00001 },
+          "waterLiters": { "min": 0.002, "max": 0.002 },
+          "adpeGramsSb": { "min": 0.000002, "max": 0.000002 }
+        },
+        "year": {
+          "estimatedTurns": 2,
+          "co2eGrams": { "min": 1.2, "max": 1.2 },
+          "energyKWh": { "min": 0.00002, "max": 0.00002 },
+          "waterLiters": { "min": 0.004, "max": 0.004 },
+          "adpeGramsSb": { "min": 0.000004, "max": 0.000004 }
+        }
+      }
+    ],
+    "total": {
+      "day": {
+        "estimatedTurns": 1,
+        "unsupportedTurns": 1,
+        "observedTurns": 2,
+        "co2eGrams": { "min": 1.2, "max": 1.4 },
+        "energyKWh": { "min": 0.000012, "max": 0.000014 },
+        "waterLiters": { "min": 0.0032, "max": 0.0038 },
+        "adpeGramsSb": { "min": 0.0000038, "max": 0.0000042 }
+      },
+      "week": {
+        "estimatedTurns": 3,
+        "unsupportedTurns": 1,
+        "observedTurns": 4,
+        "co2eGrams": { "min": 3, "max": 3.4 },
+        "energyKWh": { "min": 0.000034, "max": 0.000038 },
+        "waterLiters": { "min": 0.0084, "max": 0.0096 },
+        "adpeGramsSb": { "min": 0.0000096, "max": 0.0000104 }
+      },
+      "month": {
+        "estimatedTurns": 4,
+        "unsupportedTurns": 2,
+        "observedTurns": 6,
+        "co2eGrams": { "min": 4.2, "max": 4.8 },
+        "energyKWh": { "min": 0.000046, "max": 0.000052 },
+        "waterLiters": { "min": 0.0116, "max": 0.013 },
+        "adpeGramsSb": { "min": 0.000013, "max": 0.000015 }
+      },
+      "year": {
+        "estimatedTurns": 12,
+        "unsupportedTurns": 3,
+        "observedTurns": 15,
+        "co2eGrams": { "min": 13.2, "max": 15.2 },
+        "energyKWh": { "min": 0.00014, "max": 0.00016 },
+        "waterLiters": { "min": 0.036, "max": 0.042 },
+        "adpeGramsSb": { "min": 0.000042, "max": 0.000046 }
+      }
+    },
+    "untimeableRecords": 1,
+    "limitations": ["Proxy estimates, not measurements."]
+  },
+  "empty": {
+    "label": "Estimated LLM footprint (EcoLogits; not measured)",
+    "units": { "co2e": "gCO2e", "energy": "kWh", "water": "L", "adpe": "gSbeq" },
+    "generatedAt": "2026-11-27T14:32:07.000Z",
+    "windows": [
+      { "id": "day", "label": "last 24 hours", "since": "2026-11-26T14:32:07.000Z" },
+      { "id": "week", "label": "last 7 days", "since": "2026-11-20T14:32:07.000Z" },
+      { "id": "month", "label": "last 30 days", "since": "2026-10-28T14:32:07.000Z" },
+      { "id": "year", "label": "last year", "since": "2025-11-27T14:32:07.000Z" }
+    ],
+    "byModel": [],
+    "total": {
+      "day": {
+        "estimatedTurns": 0,
+        "unsupportedTurns": 0,
+        "observedTurns": 0,
+        "co2eGrams": { "min": 0, "max": 0 },
+        "energyKWh": { "min": 0, "max": 0 },
+        "waterLiters": { "min": 0, "max": 0 },
+        "adpeGramsSb": { "min": 0, "max": 0 }
+      },
+      "week": {
+        "estimatedTurns": 0,
+        "unsupportedTurns": 0,
+        "observedTurns": 0,
+        "co2eGrams": { "min": 0, "max": 0 },
+        "energyKWh": { "min": 0, "max": 0 },
+        "waterLiters": { "min": 0, "max": 0 },
+        "adpeGramsSb": { "min": 0, "max": 0 }
+      },
+      "month": {
+        "estimatedTurns": 0,
+        "unsupportedTurns": 0,
+        "observedTurns": 0,
+        "co2eGrams": { "min": 0, "max": 0 },
+        "energyKWh": { "min": 0, "max": 0 },
+        "waterLiters": { "min": 0, "max": 0 },
+        "adpeGramsSb": { "min": 0, "max": 0 }
+      },
+      "year": {
+        "estimatedTurns": 0,
+        "unsupportedTurns": 0,
+        "observedTurns": 0,
+        "co2eGrams": { "min": 0, "max": 0 },
+        "energyKWh": { "min": 0, "max": 0 },
+        "waterLiters": { "min": 0, "max": 0 },
+        "adpeGramsSb": { "min": 0, "max": 0 }
+      }
+    },
+    "untimeableRecords": 0,
+    "limitations": ["Proxy estimates, not measurements."]
+  }
+}

@@ -1,0 +1,39 @@
+# screen 80x38 · 05-palette
+
+
+
+
+
+
+
+
+
+
+
+
+              Search commands                                  esc
+
+              Suggested
+          ┃   Switch model                                ctrl+x m
+              Connect an integration
+              Open settings
+
+              VCS
+              Open diff viewer
+   ┃
+   ┃  Ask     System
+   ┃          Usage statistics
+   ┃          Plugins
+   ╹▀▀▀▀▀▀    Show release highlights                                 ▀▀▀▀▀▀▀▀
+   /tmp/oc    …                                                       commands
+
+
+
+
+
+
+
+
+
+
+                                                                         2.3.0
