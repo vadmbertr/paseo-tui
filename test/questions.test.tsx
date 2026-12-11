@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { HostRuntime } from "../src/paseo/host-runtime";
 import { testRender } from "@opentui/react/test-utils";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
 import { DEFAULT_SETTINGS } from "../src/config/settings";
@@ -253,6 +254,65 @@ describe("question in the permissions modal and the inline prompt", () => {
       expect(h.ui.getState().modal).toBeNull();
     } finally {
       done();
+    }
+  });
+
+  test("routes a mirrored question inline and specialist free text through the modal", async () => {
+    const frontInput = { questions: [input.questions[0]!] };
+    const h = seed({ ...request, input: frontInput });
+    h.ui.actions.closeModal();
+    const front = { ...h.store.getState().hosts.h!.agents.a!, provider: "router" };
+    const backing = { ...front, id: "backing", title: "Backing", labels: {
+      "paseo.parent-agent-id": "a", "paseo.router-front-agent-id": "a", "paseo.router-role": "orchestrator",
+    } };
+    const workerInput = { questions: [{ header: "Detail", question: "Describe the specialist change", options: [], allowOther: true }] };
+    const worker = { ...front, id: "worker", title: "Specialist", labels: { "paseo.parent-agent-id": "backing" },
+      pendingPermissions: [{ ...request, id: "r2", input: workerInput }] };
+    h.store.actions.setAgents("h", [front, backing, worker] as never);
+    const runtime = new HostRuntime({ id: "h", label: "local", url: "ws://x/ws" }, h.store);
+    let reject = true;
+    Object.defineProperty(runtime, "client", { value: { daemon: {
+      respondToPermissionAndWait: async (agentId: string, requestId: string, response: unknown) => {
+        h.sent.push({ agentId, requestId, response });
+        if (reject) throw new Error("Missing acknowledgment");
+        const agent = h.store.getState().hosts.h!.agents[agentId]!;
+        h.store.actions.upsertAgent("h", { ...agent, pendingPermissions: [] });
+      },
+    } } });
+    h.runtimes = { get: () => runtime } as never;
+    const { t, settle, done } = await mount(h, <InlinePrompt agentId="a" width={100} />);
+    try {
+      t.mockInput.pressEnter();
+      await settle();
+      t.mockInput.pressEnter();
+      await settle();
+      expect(h.sent[0]).toMatchObject({ agentId: "a", requestId: "r1" });
+      expect(t.captureCharFrame()).toContain("Missing acknowledgment");
+      expect(pendingRequests(h.store.getState().hosts.h, "a").map((r) => r.agentId)).toEqual(["a", "worker"]);
+      reject = false;
+      t.mockInput.pressEnter();
+      await settle();
+      expect(h.sent[1]).toEqual(h.sent[0]);
+      expect(t.captureCharFrame()).toContain("Describe the specialist change");
+      t.mockInput.pressEnter();
+      await settle();
+      expect(h.ui.getState().modal).toEqual({ kind: "permissions", agentId: "worker", requestId: "r2" });
+    } finally {
+      done();
+    }
+    const modal = await mount(h, <PermissionsModal />);
+    try {
+      expect(modal.t.captureCharFrame()).toContain("Describe the specialist change");
+      modal.t.mockInput.pressEnter();
+      await modal.settle();
+      await modal.t.mockInput.typeText("Metrics");
+      modal.t.mockInput.pressEnter();
+      await modal.settle();
+      modal.t.mockInput.pressEnter();
+      await modal.settle();
+      expect(h.sent[2]).toEqual({ agentId: "worker", requestId: "r2", response: { behavior: "allow", updatedInput: { ...workerInput, answers: { Detail: "Metrics" } } } });
+    } finally {
+      modal.done();
     }
   });
 

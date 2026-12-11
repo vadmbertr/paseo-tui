@@ -6,6 +6,7 @@ import { createSessionStore } from "../src/stores/session";
 import { createSettingsStore } from "../src/stores/settings";
 import { createUiStore, tabsKey } from "../src/stores/ui";
 import { Composer } from "../src/ui/agent/Composer";
+import { CompactionPrompt } from "../src/ui/agent/CompactionPrompt";
 
 describe("FIFO prompt queueing during running turns", () => {
   test("submitting messages while running queues them without interrupting, then dispatches FIFO as turns finish", async () => {
@@ -33,10 +34,15 @@ describe("FIFO prompt queueing during running turns", () => {
       ui.actions.updateTabs(tabsKey("h", "w"), () => ({ tabs: ["a"], active: "a", mru: ["a"] }));
       ui.actions.setFocus("composer");
 
+      let watchReady: (() => void) | undefined;
       const sent: string[] = [];
       const cancels: string[] = [];
       const runtimes = {
         get: () => ({
+          watchCompaction: (_id: string, ready: () => void) => {
+            watchReady = ready;
+            return () => {};
+          },
           send: async (_id: string, text: string) => {
             sent.push(text);
             // Sending starts the next turn on the daemon.
@@ -51,7 +57,7 @@ describe("FIFO prompt queueing during running turns", () => {
 
       const t = await testRender(
         <AppContext.Provider value={{ store, ui, runtimes, settings } as never}>
-          <box width={90} height={20}><Composer hostId="h" agentId="a" width={90} /></box>
+          <box width={90} height={20}><CompactionPrompt hostId="h" agentId="a" /><Composer hostId="h" agentId="a" width={90} /></box>
         </AppContext.Provider>,
         { width: 90, height: 20 },
       );
@@ -83,8 +89,25 @@ describe("FIFO prompt queueing during running turns", () => {
         expect(frame).toContain("First follow-up");
         expect(frame).toContain("Second follow-up");
 
-        // Turn 1 finishes -> "First follow-up" dispatches immediately; "Second follow-up" stays queued.
+        const handover = { id: "compact", agentId: "a", trigger: "auto", status: "loading", text: "Working summary" } as const;
         store.actions.upsertAgent("h", { ...baseAgent, status: "idle" } as never);
+        await settle();
+        expect(sent).toEqual([]);
+        expect(watchReady).toBeDefined();
+        store.actions.patchCompaction("h:a", { event: handover });
+        watchReady!();
+        await settle();
+        await t.mockInput.typeText("Draft during handover");
+        await settle();
+        t.mockInput.pressEnter();
+        await settle();
+        expect(sent).toEqual([]);
+        expect(ui.getState().drafts["h:a"]).toBe("Draft during handover");
+        expect(t.captureCharFrame()).toContain("Compacting session");
+        expect(t.captureCharFrame()).toContain("Working summary");
+        expect(ui.getState().queuedPrompts["h:a"]).toEqual(["First follow-up", "Second follow-up"]);
+
+        store.actions.patchCompaction("h:a", { event: { ...handover, status: "completed" } });
         await settle();
         expect(sent).toEqual(["First follow-up"]);
         expect(ui.getState().queuedPrompts["h:a"]).toEqual(["Second follow-up"]);

@@ -7,9 +7,8 @@
 import { TextAttributes } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
 import { useEffect, useMemo, useState } from "react";
-import { PARENT_AGENT_ID_LABEL, PARENT_SERVER_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { visibleChildren } from "../../paseo/session-family";
 import type { AgentPermissionRequest, AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
-import type { PaseoAgent } from "@getpaseo/client";
 import { useApp, useSession } from "../../stores/context";
 import type { SessionState } from "../../stores/session";
 import { useTheme } from "../../theme/theme";
@@ -25,18 +24,11 @@ export interface InlineRequest {
   request: AgentPermissionRequest;
 }
 
-/** Pending requests on the open session and its direct subagents, session first. */
+/** Pending requests on the open session and its visible subagents, session first. */
 export function pendingRequests(host: SessionState["hosts"][string] | undefined, activeAgentId: string | undefined): InlineRequest[] {
   if (!host || !activeAgentId) return [];
-  const relevant = Object.values(host.agents).filter((a) =>
-    !a.archivedAt && (
-      a.id === activeAgentId ||
-      (a.labels?.[PARENT_AGENT_ID_LABEL] === activeAgentId && (!host.serverId || a.labels[PARENT_SERVER_ID_LABEL] === host.serverId))
-    ),
-  );
   const active = host.agents[activeAgentId];
-  return relevant
-    .sort((a, b) => Number(b.id === activeAgentId) - Number(a.id === activeAgentId) || Number(b.id === active?.id))
+  return [...(active && !active.archivedAt ? [active] : []), ...visibleChildren(host, activeAgentId)]
     .flatMap((a) => (a.pendingPermissions ?? []).map((request) => ({
       agentId: a.id,
       agentTitle: a.title || "Untitled agent",
@@ -63,16 +55,17 @@ export function InlinePrompt({ agentId, width, onHeight }: { agentId: string; wi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cur = pending[Math.min(index, pending.length - 1)];
-  const questions = useMemo(() => (cur?.request.kind === "question" ? parseQuestions(cur.request.input) : null), [cur?.request.id]);
+  const requestKey = cur ? JSON.stringify([cur.agentId, cur.request.id]) : undefined;
+  const questions = useMemo(() => (cur?.request.kind === "question" ? parseQuestions(cur.request.input) : null), [requestKey]);
   const [form, setFormState] = useState<FormState>(() => initialForm(questions ?? []));
-  const rows = useMemo(() => buildRows(questions ?? []), [cur?.request.id]);
+  const rows = useMemo(() => buildRows(questions ?? []), [requestKey]);
 
   // A new request resets the cursor and any half-given answers.
   useEffect(() => {
     setCursor(0);
     setError(null);
     setFormState(initialForm(questions ?? []));
-  }, [cur?.request.id]);
+  }, [requestKey]);
 
   const respond = async (response: AgentPermissionResponse, label: string) => {
     if (!cur || busy) return;
@@ -90,44 +83,40 @@ export function InlinePrompt({ agentId, width, onHeight }: { agentId: string; wi
     }
   };
 
-  const apply = (e: FormEvent) => {
-    const { state, submit } = reduceForm(questions ?? [], form, e, rows);
+  const apply = (event: FormEvent) => {
+    const { state, submit } = reduceForm(questions ?? [], { ...form, cursor }, event, rows);
     setFormState(state);
+    setCursor(state.cursor);
     if (submit) {
       void respond({ behavior: "allow", updatedInput: { ...cur!.request.input, answers: buildAnswers(questions!, state.selections, state.others) } } as AgentPermissionResponse, "Answered");
     }
   };
 
-  // Flat control rows, 1:1 with `rows` minus nothing: for a question, its options and
-  // its free-text row (Enter there opens the full form); for a permission, its actions.
-  const submitRow = rows.length - 1;
-  const controls: (Choice | { openForm: true })[] = questions
-    ? rows.flatMap((r, i): (Choice | { openForm: true })[] => (i === submitRow ? []
-        : r.kind === "option"
-          ? [{ label: questions[r.q]!.options[r.option]!.label, behavior: "allow" }]
-          : showsTextInput(questions[r.q]!) ? [{ openForm: true }] : []))
-    : cur ? permissionChoices(cur.request) : [];
+  const choices = cur && !questions ? permissionChoices(cur.request) : [];
+  const rowCount = questions ? rows.length : choices.length;
 
   useKeyboard((k) => {
-    if (busy || !cur) return;
+    if (busy || !cur || ui.getState().modal) return;
     if (pending.length > 1) {
       if (k.name === "left" || k.name === "h") return setIndex((i) => Math.max(0, i - 1));
       if (k.name === "right" || k.name === "l" || k.name === "tab") return setIndex((i) => Math.min(pending.length - 1, i + 1));
     }
     if (k.name === "up" || k.name === "k") return setCursor((c) => Math.max(0, c - 1));
-    if (k.name === "down" || k.name === "j" || k.name === "tab") return setCursor((c) => Math.min(controls.length - 1, c + 1));
+    if (k.name === "down" || k.name === "j" || k.name === "tab") return setCursor((c) => Math.min(rowCount - 1, c + 1));
     if (k.name === "d" && questions) {
       return void respond({ behavior: "deny", message: "Dismissed by user" } as AgentPermissionResponse, dismissLabel(questions));
     }
     if (k.name === "return" || k.name === "enter") {
-      const c = controls[cursor];
-      if (!c) return;
-      if ("openForm" in c) return ui.actions.openModal({ kind: "permissions" });
       if (questions) {
         const row = rows[cursor];
-        if (row) return apply({ type: "pick", row: cursor });
+        if (row?.kind === "other") {
+          return ui.actions.openModal({ kind: "permissions", agentId: cur.agentId, requestId: cur.request.id });
+        }
+        if (row) return apply({ type: "confirm" });
         return;
       }
+      const c = choices[cursor];
+      if (!c) return;
       return void respond({ behavior: c.behavior, ...(c.id ? { selectedActionId: c.id } : {}) } as AgentPermissionResponse, c.label);
     }
   });
@@ -182,9 +171,14 @@ export function InlinePrompt({ agentId, width, onHeight }: { agentId: string; wi
         }
       });
     });
+    const onSubmit = cursor === rows.length - 1;
+    lines.push(
+      <text key="submit" fg={onSubmit ? t.accent : t.muted}>
+        {onSubmit ? "▌ Send answers" : "  Send answers"}
+      </text>,
+    );
   } else {
-    controls.forEach((c, i) => {
-      if ("openForm" in c) return;
+    choices.forEach((c, i) => {
       const on = cursor === i;
       lines.push(
         <box key={`c${i}`} height={1} backgroundColor={on ? t.element : undefined}>
@@ -200,7 +194,7 @@ export function InlinePrompt({ agentId, width, onHeight }: { agentId: string; wi
   lines.push(
     <text key="foot" wrapMode="none" fg={t.subtle}>
       {truncate([
-        questions && answered ? "⏎ send answers" : "↑↓ select · ⏎ confirm",
+        questions && answered && cursor === rows.length - 1 ? "⏎ send answers" : "↑↓ select · ⏎ confirm",
         pending.length > 1 ? `←→ ${index + 1}/${pending.length}` : "",
         questions && !answered ? `d ${dismissLabel(questions).toLowerCase()} in the form (p)` : "esc later",
         error ?? "",

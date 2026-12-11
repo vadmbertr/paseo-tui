@@ -1,3 +1,5 @@
+import { childIsActive, visibleChildren } from "../../paseo/session-family";
+import { agentStatusGlyph } from "../status";
 /**
  * The right-hand workspace panel, after Paseo Desktop: Files | Changes | PR tabs over
  * one daemon-backed view of the checkout. Owns tab switching and the data polling the
@@ -10,7 +12,7 @@ import { emptyChanges } from "../../paseo/changes";
 import { viewShouldIgnore } from "../../keyboard/dispatch";
 import { useApp, useSession, useUi } from "../../stores/context";
 import { changesKey } from "../../stores/session";
-import { PANEL_TABS, type PanelTab } from "../../stores/ui";
+import { PANEL_TABS, tabsKey, type PanelTab } from "../../stores/ui";
 import { useTheme } from "../../theme/theme";
 import { openUrl as defaultOpenUrl } from "../../util/open-url";
 import { truncate } from "../text";
@@ -62,8 +64,13 @@ export function ExplorerPanel({ hostId, workspaceId, width, height, openUrl = de
     if (k.name === "escape") return ui.actions.setFocus("main");
   });
 
+  const host = useSession((s) => s.hosts[hostId]);
+  const activeId = useUi((s) => s.tabs[tabsKey(hostId, workspaceId)]?.active);
+  const agent = activeId ? host?.agents[activeId] : undefined;
+  const children = visibleChildren(host, activeId ?? undefined).filter(childIsActive);
+  const sessionRows = agent && children.length && height >= 9 ? Math.min(children.length + 1, Math.floor(height / 3)) : 0;
   const inner = Math.max(10, width - 4);
-  const bodyHeight = Math.max(4, height - 3);
+  const bodyHeight = Math.max(4, height - 3 - sessionRows);
   const labels = tabLabels({ changeCount: state.files.length, prNumber: state.pr?.number, compact: inner < 34 });
   const title = state.checkout?.branch ? ` ${truncate(state.checkout.branch, Math.max(6, width - 6))} ` : " Workspace ";
 
@@ -93,6 +100,15 @@ export function ExplorerPanel({ hostId, workspaceId, width, height, openUrl = de
           );
         })}
       </box>
+      {sessionRows > 0 && agent ? (
+        <box flexDirection="column" height={sessionRows} flexShrink={0}>
+          <text fg={t.text} wrapMode="none">{truncate(agent.title || "Untitled session", inner)}</text>
+          {children.slice(0, sessionRows - 1).map((child) => {
+            const glyph = agentStatusGlyph(child.status, !!child.pendingPermissions?.length, t);
+            return <text key={child.id} fg={glyph.color} wrapMode="none">{truncate("  " + glyph.glyph + " " + (child.title || "Untitled subagent"), inner)}</text>;
+          })}
+        </box>
+      ) : null}
       {tab === "files" ? <FilesTab hostId={hostId} workspaceId={workspaceId} width={inner} height={bodyHeight} /> : null}
       {tab === "changes" ? <ChangesTab hostId={hostId} workspaceId={workspaceId} width={inner} height={bodyHeight} /> : null}
       {tab === "pr" ? <PrTab hostId={hostId} workspaceId={workspaceId} width={inner} height={bodyHeight} openUrl={openUrl} /> : null}

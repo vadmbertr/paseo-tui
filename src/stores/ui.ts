@@ -29,6 +29,9 @@ export interface DockState {
 
 /** One `!` shell command run in the workspace, for the dock's Shell tab. */
 export interface ShellRun {
+  hostId?: string;
+  workspaceId?: string;
+  source?: string;
   id: string;
   command: string;
   status: "running" | "done" | "error";
@@ -53,7 +56,7 @@ export type Modal =
   | { kind: "workspaceTree" }
   | { kind: "emissions" }
   | { kind: "newAgent"; target?: AgentTarget }
-  | { kind: "permissions" }
+  | { kind: "permissions"; agentId?: string; requestId?: string }
   | { kind: "hosts" }
   | { kind: "addHost" }
   | { kind: "editHost"; id: string; label: string }
@@ -217,6 +220,14 @@ export function createUiStore(initial: Partial<PersistedUi> = {}) {
         if ((s.drafts[agentKey] ?? "") === text) return s;
         const { [agentKey]: _, ...rest } = s.drafts;
         return { drafts: text ? { ...rest, [agentKey]: text } : rest };
+      }),
+    movePromptState: (from: string, to: string) =>
+      set((s) => {
+        const { [from]: draft, ...drafts } = s.drafts;
+        const { [from]: queue, ...queuedPrompts } = s.queuedPrompts;
+        if (draft) drafts[to] = [drafts[to], draft].filter(Boolean).join("\n\n");
+        if (queue?.length) queuedPrompts[to] = [...queue, ...(queuedPrompts[to] ?? [])];
+        return { drafts, queuedPrompts };
       }),
     enqueuePrompt: (agentKey: string, text: string) =>
       set((s) => ({

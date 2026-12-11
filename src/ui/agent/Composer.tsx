@@ -1,3 +1,4 @@
+import { isCompacting } from "../../paseo/compaction";
 import { TextAttributes, type TextareaRenderable } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
 import { useEffect, useRef, useState } from "react";
@@ -112,7 +113,7 @@ export function Composer({ hostId, agentId, width, maxLines = COMPOSER_MAX_LINES
   const send = async () => {
     const raw = ref.current?.plainText ?? "";
     const text = raw.trim();
-    if (!text || sending) return;
+    if (!text || sending || isCompacting(store.getState(), draftKey)) return;
     // Shell mode: run the line in the workspace and record it for the dock's Shell tab.
     if (shellMode) {
       const workspaceId = agent?.workspaceId;
@@ -177,6 +178,7 @@ export function Composer({ hostId, agentId, width, maxLines = COMPOSER_MAX_LINES
   };
 
   const passthrough = async (text: string) => {
+    if (isCompacting(store.getState(), draftKey)) return;
     const liveAgent = store.getState().hosts[hostId]?.agents[agentId];
     if (isSessionRunning(liveAgent)) {
       ui.actions.recordPrompt(text);

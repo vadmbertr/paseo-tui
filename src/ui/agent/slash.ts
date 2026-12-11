@@ -1,3 +1,4 @@
+import { compactSession } from "../../paseo/compaction";
 /**
  * Slash commands typed into the composer ("/fork"). Kept pure apart from the action
  * bodies, so the matching rules (partial names, ambiguity, arguments) are unit-tested.
@@ -8,7 +9,7 @@
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { visibleChildren } from "../../paseo/session-family";
 import type { RuntimeManager } from "../../paseo/runtime-manager";
 import { timelineKey, type SessionStore } from "../../stores/session";
 import { tabsKey, type UiStore } from "../../stores/ui";
@@ -183,13 +184,12 @@ export const SLASH_COMMANDS: SlashCommand[] = [
       if (!hostId || !workspaceId || !agentId) return;
       const followCursor = c.ui.getState().cursor === sessionKey(hostId, workspaceId, agentId);
       c.ui.actions.toast("Compacting session via free Alan model…", "info", 8000);
-      const res = await c.runtimes.get(hostId)!.compact(agentId);
-      if (res.mode === "replaced" && res.agentId !== agentId) {
-        c.ui.actions.updateTabs(tabsKey(hostId, workspaceId), (s) => T.replaceTab(s, agentId, res.agentId));
+      const res = await compactSession(c.store, c.ui, hostId, agentId, () => c.runtimes.get(hostId)!.compact(agentId), (nextId) => {
+        c.ui.actions.updateTabs(tabsKey(hostId, workspaceId), (s) => T.replaceTab(s, agentId, nextId));
         if (followCursor || c.ui.getState().cursor === sessionKey(hostId, workspaceId, agentId)) {
-          c.ui.actions.setCursor(sessionKey(hostId, workspaceId, res.agentId));
+          c.ui.actions.setCursor(sessionKey(hostId, workspaceId, nextId));
         }
-      }
+      });
       c.ui.actions.toast(`Compacted via ${res.compactedBy}`, "success", 6000);
     },
   },
@@ -511,7 +511,7 @@ function statusBody(ctx: SlashCtx): string {
       lines.push(`Context: ${usage.contextWindowUsedTokens}${usage.contextWindowMaxTokens ? ` / ${usage.contextWindowMaxTokens} tokens` : " tokens"}`);
     }
     lines.push(`Pending permissions: ${agent.pendingPermissions?.length ?? 0}`);
-    lines.push(`Subagents: ${host ? Object.values(host.agents).filter((a) => a.labels?.[PARENT_AGENT_ID_LABEL] === agentId).length : 0}`);
+    lines.push(`Subagents: ${visibleChildren(host, agentId).length}`);
     if (routed) lines.push(`Backing model: ${agent.sessionMetrics?.find((m) => m.label === "Orchestrator")?.value ?? "standby"}`);
   }
   return lines.join("\n");

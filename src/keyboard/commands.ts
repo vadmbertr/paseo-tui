@@ -1,3 +1,6 @@
+import { isCompacting } from "../paseo/compaction";
+import { runningAgentShells } from "../paseo/agent-shell-runs";
+import { visibleChildren } from "../paseo/session-family";
 // Modified by Paseo Box: register the emissions overlay and its local keys.
 /**
  * Every app action is a named command. The palette, the help screen, key handling and
@@ -8,7 +11,7 @@
  * open, so there are NO bare printable-key shortcuts. Everything else is a modifier
  * key or a `leader+…` chord (`ctrl+x`, then one key — see dispatch.ts).
  */
-import { isDelegatedAgent, PARENT_AGENT_ID_LABEL, PARENT_SERVER_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { isDelegatedAgent } from "@getpaseo/protocol/agent-labels";
 import { homedir } from "node:os";
 import type { ScrollBoxRenderable } from "@opentui/core";
 import type { RuntimeManager } from "../paseo/runtime-manager";
@@ -69,15 +72,15 @@ const hasAgent = (c: CommandCtx) => !!selection(c).agent;
 /** The active agent's direct delegated children (Paseo subagents). */
 export function subagentsOf(c: Pick<CommandCtx, "ui" | "store">): PaseoAgent[] {
   const { host, agentId } = selection(c);
-  if (!host || !agentId) return [];
-  return Object.values(host.agents).filter((a) =>
-    a.id !== agentId && a.labels?.[PARENT_AGENT_ID_LABEL] === agentId &&
-    (!host.serverId || a.labels[PARENT_SERVER_ID_LABEL] === host.serverId));
+  return visibleChildren(host, agentId);
 }
 
 /** The dock has something to show (subagents or recent `!` shell runs). */
 export function dockOpenable(c: Pick<CommandCtx, "ui" | "store">) {
-  return subagentsOf(c).length > 0 || c.ui.getState().shellRuns.length > 0;
+  const { host, hostId, workspaceId, agentId } = selection(c);
+  return subagentsOf(c).length > 0 ||
+    c.ui.getState().shellRuns.some((r) => !r.hostId || (r.hostId === hostId && r.workspaceId === workspaceId)) ||
+    runningAgentShells(c.store.getState().timelines, host, agentId).length > 0;
 }
 
 /**
@@ -407,10 +410,18 @@ export const COMMANDS: Command[] = [
     when: (c) => !!selection(c).workspaceId,
     run: (c) => c.ui.actions.openModal({ kind: "agents" }) },
   { id: "agent.cancel", title: "Interrupt the running turn (Esc twice)", group: "Agent", keys: ["escape"], inComposer: true,
-    when: (c) => isSessionRunning(selection(c).agent) && !composerHandle.consumesEscape(),
+    when: (c) => {
+      const { hostId, agentId, agent } = selection(c);
+      return isCompacting(c.store.getState(), hostId + ":" + agentId) || (isSessionRunning(agent) && !composerHandle.consumesEscape());
+    },
     run: (c) => {
       const { hostId, agentId } = selection(c);
       if (!hostId || !agentId) return;
+      if (isCompacting(c.store.getState(), hostId + ":" + agentId)) {
+        return c.runtimes.get(hostId)?.cancelCompaction(agentId).then((result) => {
+          if (!result.canceled) c.ui.actions.toast("Compaction can no longer be canceled");
+        }).catch((error) => c.ui.actions.toast(String(error), "error"));
+      }
       return handleEscapeInterrupt({ ui: c.ui, store: c.store, runtimes: c.runtimes, hostId, agentId }).then(() => {});
     } },
   { id: "agent.subagents", title: "Subagents…", group: "Agent", keys: [], when: hasAgent,
@@ -424,11 +435,10 @@ export const COMMANDS: Command[] = [
   { id: "dock.open", title: "Open the dock (subagents · shell · terminals)", group: "Navigation",
     keys: ["leader+down", "leader+d", "ctrl+down"], inComposer: true, when: (c) => !!selection(c).workspaceId,
     run: (c) => {
-      const tab = subagentsOf(c).length > 0
-        ? "subagents"
-        : c.ui.getState().shellRuns.length > 0
-          ? "shell"
-          : "terminals";
+      const { host, hostId, workspaceId, agentId } = selection(c);
+      const live = runningAgentShells(c.store.getState().timelines, host, agentId).length > 0;
+      const local = c.ui.getState().shellRuns.some((r) => !r.hostId || (r.hostId === hostId && r.workspaceId === workspaceId));
+      const tab = live ? "shell" : subagentsOf(c).length > 0 ? "subagents" : local ? "shell" : "terminals";
       c.ui.actions.openDock(tab, selection(c).agentId);
     } },
   { id: "dock.close", title: "Close the dock", group: "Navigation", keys: [], inComposer: true, hidden: true,

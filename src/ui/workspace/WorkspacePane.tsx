@@ -1,3 +1,6 @@
+import { timelineKey } from "../../stores/session";
+import { CompactionPrompt } from "../agent/CompactionPrompt";
+import { shellAgents } from "../../paseo/agent-shell-runs";
 import { useKeyboard } from "@opentui/react";
 import type { TextareaRenderable } from "@opentui/core";
 import { viewShouldIgnore } from "../../keyboard/dispatch";
@@ -37,11 +40,17 @@ export function WorkspacePane({ width, height }: { width: number; height: number
   const focused = useUi((s) => s.focus === "main");
   const pickerOpenRaw = useUi((s) => s.pickerOpen);
   const { host, workspace, key, tabs, agents } = useSelectedWorkspace();
+  useEffect(() => {
+    if (!host || !tabs.active) return;
+    return runtimes.get(host.config.id)?.watchCompaction?.(tabs.active);
+  }, [runtimes, host?.config.id, tabs.active]);
   const agentsLoaded = !!host?.loaded.agents;
   const showPicker = pickerOpenRaw || tabs.tabs.length === 0;
   const diffPath = useUi((s) => s.diffPath);
   const filePath = useUi((s) => s.filePath);
   const dockOpen = useUi((s) => !!s.dock);
+  const compaction = useSession((s) => host && tabs.active ? s.compactions[timelineKey(host.config.id, tabs.active)] : undefined);
+  const compactionRows = compaction ? (compaction.event?.text ? 5 : 1) : 0;
   const [pickerCursor, setPickerCursor] = useState(0);
   const composerMaxLines = maxComposerLines(Math.max(6, height - 4));
   const [composerRows, setComposerRows] = useState(composerHeight(1, composerMaxLines));
@@ -53,10 +62,11 @@ export function WorkspacePane({ width, height }: { width: number; height: number
     ui.actions.updateTabs(key, (s) =>
       T.pruneTabs(s, (id) => {
         const a = host.agents[id];
-        return !!a && !a.archivedAt && a.workspaceId === workspace?.id;
+        const replacing = store.getState().compactions[timelineKey(host.config.id, id)]?.local;
+        return replacing === true || (!!a && !a.archivedAt && a.workspaceId === workspace?.id);
       }),
     );
-  }, [key, host?.agents, agentsLoaded]);
+  }, [key, host?.agents, agentsLoaded, compaction?.local]);
 
   // First visit to a workspace this session: open its most recent agent, like Desktop.
   const autoOpened = useRef(new Set<string>());
@@ -192,6 +202,9 @@ export function WorkspacePane({ width, height }: { width: number; height: number
 
   return frame(
     <>
+      {host && shellAgents(host, tabs.active ?? undefined).map((agent) =>
+        agent.id === tabs.active ? null : <WatchShellTimeline key={agent.id} hostId={host.config.id} agentId={agent.id} />,
+      )}
       <TabBar
         tabs={tabs.tabs}
         active={tabs.active}
@@ -230,8 +243,9 @@ export function WorkspacePane({ width, height }: { width: number; height: number
               workspaceId={workspace.id}
               agentId={tabs.active}
               width={inner + 1}
-              height={Math.max(3, contentHeight - composerRows - (showInline ? inlineRows : 0))}
+              height={Math.max(3, contentHeight - compactionRows - (showInline ? inlineRows : composerRows))}
             />
+            <CompactionPrompt hostId={host.config.id} agentId={tabs.active} />
             {showInline ? (
               <InlinePrompt agentId={tabs.active} width={inner} onHeight={setInlineRows} />
             ) : (
@@ -242,6 +256,12 @@ export function WorkspacePane({ width, height }: { width: number; height: number
       </box>
     </>,
   );
+}
+
+function WatchShellTimeline({ hostId, agentId }: { hostId: string; agentId: string }) {
+  const { runtimes } = useApp();
+  useEffect(() => runtimes.get(hostId)?.openTimeline?.(agentId), [runtimes, hostId, agentId]);
+  return null;
 }
 
 /** The bottom prompt slot: the dock replaces the composer while it is open. */

@@ -1,5 +1,7 @@
+import { compactSession } from "../../paseo/compaction";
+import { visibleChildren } from "../../paseo/session-family";
 import { TextAttributes, type TextareaRenderable } from "@opentui/core";
-import { isDelegatedAgent, PARENT_AGENT_ID_LABEL, PARENT_SERVER_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { isDelegatedAgent } from "@getpaseo/protocol/agent-labels";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { activeCommands, commandContext, runCommand } from "../../keyboard/dispatch";
@@ -414,16 +416,17 @@ export function ModelModal() {
       const rt = runtimes.get(sel.hostId!)!;
       const followCursor = sel.hostId && sel.workspaceId ? ui.getState().cursor === sessionKey(sel.hostId, sel.workspaceId, sel.agentId!) : false;
       const target = { provider: hit.m.agentProvider!, model: hit.m.id, modes: hit.modes };
-      const res = typeof rt.compact === "function"
-        ? await rt.compact(sel.agentId!, target)
-        : { mode: "replaced" as const, agentId: await rt.fork(sel.agentId!, target), compactedBy: "fork" };
-      if (res.mode === "replaced" && res.agentId !== sel.agentId && sel.hostId && sel.workspaceId) {
-        ui.actions.updateTabs(tabsKey(sel.hostId, sel.workspaceId), (s) => replaceTab(s, sel.agentId!, res.agentId));
-        // The sidebar's selection follows the session across its replaced agent id.
-        if (followCursor || ui.getState().cursor === sessionKey(sel.hostId, sel.workspaceId, sel.agentId!)) {
-          ui.actions.setCursor(sessionKey(sel.hostId, sel.workspaceId, res.agentId));
+      const res = await compactSession(store, ui, sel.hostId!, sel.agentId!, async () =>
+        typeof rt.compact === "function"
+          ? rt.compact(sel.agentId!, target)
+          : { mode: "replaced", agentId: await rt.fork(sel.agentId!, target), compactedBy: "fork", provider: target.provider, model: target.model },
+      (nextId) => {
+        if (!sel.workspaceId) return;
+        ui.actions.updateTabs(tabsKey(sel.hostId!, sel.workspaceId), (s) => replaceTab(s, sel.agentId!, nextId));
+        if (followCursor || ui.getState().cursor === sessionKey(sel.hostId!, sel.workspaceId, sel.agentId!)) {
+          ui.actions.setCursor(sessionKey(sel.hostId!, sel.workspaceId, nextId));
         }
-      }
+      });
       ui.actions.setPickerOpen(false);
       ui.actions.toast(`Switched to ${modelLabel(hit.m, across)} (${res.compactedBy})`, "success", 6000);
     } catch (err) {
@@ -525,10 +528,7 @@ export function AgentsModal({ subagents = false }: { subagents?: boolean }) {
   const { width, height } = useTerminalDimensions();
   const { host, workspace, workspaceId, key, tabs, agents } = useSelectedWorkspace();
   const parent = tabs.active ? host?.agents[tabs.active] : undefined;
-  const listed = subagents ? agents.filter((a) =>
-    parent && a.id !== parent.id && a.labels?.[PARENT_AGENT_ID_LABEL] === parent.id &&
-    (!host?.serverId || a.labels[PARENT_SERVER_ID_LABEL] === host.serverId),
-  ) : agents.filter((a) => !isDelegatedAgent(a));
+  const listed = subagents ? visibleChildren(host, tabs.active ?? undefined) : agents.filter((a) => !isDelegatedAgent(a));
   const items: ListItem[] = listed.map((a) => {
     const waiting = !!a.pendingPermissions?.length;
     const status = waiting ? "waiting for input" : a.status;

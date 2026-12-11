@@ -1,3 +1,4 @@
+import { runningAgentShells } from "../../paseo/agent-shell-runs";
 /**
  * The bottom dock (OpenCode v2's composer dock): it takes the prompt's key focus
  * while open and shows Subagents, Shell (`!` runs) and Terminals. Rendered in place
@@ -6,7 +7,7 @@
 import { TextAttributes } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useEffect, useState } from "react";
-import { PARENT_AGENT_ID_LABEL, PARENT_SERVER_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { childIsActive, visibleChildren } from "../../paseo/session-family";
 import { killShellRun } from "../../paseo/shell";
 import { useApp, useSession, useUi } from "../../stores/context";
 import { DOCK_TABS, tabsKey, type DockTab } from "../../stores/ui";
@@ -33,22 +34,20 @@ export function SessionDock({ hostId, workspaceId, agentId, width, onHeight }: {
   // neutral dock for that pass and skip the output after the hooks below.
   const dock = useUi((s) => s.dock) ?? { tab: "subagents" as const, selected: 0, activeOnly: false };
   const shellRuns = useUi((s) => s.shellRuns);
-  const agents = useSession((s) => s.hosts[hostId]?.agents ?? {});
+  const host = useSession((s) => s.hosts[hostId]);
   const tabs = useUi((s) => s.tabs[tabsKey(hostId, workspaceId)]);
   const [terminals, setTerminals] = useState<{ id: string; name: string }[]>([]);
   const runtime = runtimes.get(hostId);
 
-  const children = agentId
-    ? Object.values(agents)
-        .filter((a) => a.id !== agentId && !a.archivedAt && a.labels?.[PARENT_AGENT_ID_LABEL] === agentId)
-        .filter((a) => a.status !== "closed")
-    : [];
-  const active = (a: (typeof children)[number]) => a.status === "running" || !!a.pendingPermissions?.length;
-  const runs = [...shellRuns].reverse();
+  const origin = dock.originAgentId ? host?.agents[dock.originAgentId] : undefined;
+  const children = visibleChildren(host, origin?.workspaceId === workspaceId ? origin.id : agentId);
+  const timelines = useSession((s) => s.timelines);
+  const localRuns = shellRuns.filter((r) => !r.hostId || (r.hostId === hostId && r.workspaceId === workspaceId));
+  const runs = [...runningAgentShells(timelines, host, agentId), ...localRuns.reverse()];
   // The workspace's PTYs, minus the one-shot `!` command terminals.
-  const ptys = terminals.filter((x) => !runs.some((r) => r.id === x.id));
+  const ptys = terminals.filter((x) => !localRuns.some((r) => r.id === x.id));
   const listed = dock.tab === "subagents"
-    ? dock.activeOnly ? children.filter(active) : children
+    ? dock.activeOnly ? children.filter(childIsActive) : children
     : dock.tab === "shell" ? runs : [...ptys, { id: "+", name: "+ New terminal" }];
   const rows = listed.length;
   const selected = Math.min(dock.selected, Math.max(0, rows - 1));
@@ -129,7 +128,7 @@ export function SessionDock({ hostId, workspaceId, agentId, width, onHeight }: {
       if (!runtime || !row) return;
       if (dock.tab === "subagents" && "status" in row && row.status === "running") {
         void runtime.cancel(row.id).catch(() => {});
-      } else if (dock.tab === "shell" && "status" in row && row.status === "running") {
+      } else if (dock.tab === "shell" && "command" in row && !row.source && row.status === "running") {
         void killShellRun(ui, runtime, row.id).catch(() => {});
       }
       return;
@@ -138,8 +137,8 @@ export function SessionDock({ hostId, workspaceId, agentId, width, onHeight }: {
       k.preventDefault();
       if (dock.tab === "subagents" && row) return openChild(row.id);
       if (dock.tab === "shell" && row && "command" in row) {
-        if (row.status === "running") return ui.actions.toast("Still running — ctrl+d kills it");
-        return ui.actions.openModal({ kind: "info", title: `! ${row.command}`, body: row.output || "(no output)" });
+        if (row.status === "running" && !row.source) return ui.actions.toast("Still running — ctrl+d kills it");
+        return ui.actions.openModal({ kind: "info", title: row.source ? row.source + " · " + row.command : "! " + row.command, body: row.output || "(no output)" });
       }
       // Terminals tab: a PTY row focuses the right pane; "+ New terminal" attaches a fresh one.
       const term = row as { id: string; name: string };
@@ -214,7 +213,7 @@ export function SessionDock({ hostId, workspaceId, agentId, width, onHeight }: {
                     <span fg={r.status === "running" ? t.info : r.status === "error" ? t.error : t.subtle}>
                       {r.status === "running" ? "●" : r.status === "error" ? "✗" : "○"}
                     </span>
-                    <span fg={sel ? t.text : t.muted}>{` ! ${truncate(r.command, Math.max(8, width - 12))}`}</span>
+                    <span fg={sel ? t.text : t.muted}>{` ${truncate(r.source ? r.source + " · " + r.command : "! " + r.command, Math.max(8, width - 12))}`}</span>
                     <span fg={t.subtle}>{`  ${r.status === "running" ? "running" : relativeTime(new Date(r.startedAt).toISOString())}`}</span>
                   </text>
                 </box>

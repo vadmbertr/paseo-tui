@@ -1,3 +1,4 @@
+import { visibleChildren } from "../../paseo/session-family";
 import { TextAttributes } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useState } from "react";
@@ -5,7 +6,7 @@ import type { AgentPermissionRequest, AgentPermissionResponse } from "@getpaseo/
 import { selection } from "../../keyboard/commands";
 import { currentAgent } from "../../paseo/agents";
 import { currentPermissions, PERMISSION_CHOICES, permissionLabel, setPermissions, type PermissionLevel } from "../../paseo/permissions";
-import { useApp, useSession } from "../../stores/context";
+import { useApp, useSession, useUi } from "../../stores/context";
 import { useTheme } from "../../theme/theme";
 import { toolBody, toolSummary } from "../agent/tool-format";
 import { truncate } from "../text";
@@ -28,14 +29,19 @@ export function PermissionsModal() {
   const t = useTheme();
   const { ui, store, runtimes } = useApp();
   const { width } = useTerminalDimensions();
+  const modal = useUi((s) => s.modal);
   const hostId = useSession((s) => s.activeHostId);
-  const agents = useSession((s) => (hostId ? s.hosts[hostId]?.agents : undefined)) ?? {};
+  const host = useSession((s) => (hostId ? s.hosts[hostId] : undefined));
+  const agents = host?.agents ?? {};
   const pending: Pending[] = Object.values(agents).flatMap((a) =>
     (a.pendingPermissions ?? []).map((request) => ({ agentId: a.id, agentTitle: a.title || "Untitled session", request: request as AgentPermissionRequest })),
   );
   const sel = selection({ ui, store });
   const active = sel.agentId;
-  pending.sort((a, b) => Number(b.agentId === active) - Number(a.agentId === active));
+  const childIds = new Set(visibleChildren(host, active).map((a) => a.id));
+  const order = (id: string) => id === active ? 0 : childIds.has(id) ? 1 : 2;
+  const requested = (p: Pending) => modal?.kind === "permissions" && modal.agentId === p.agentId && modal.requestId === p.request.id;
+  pending.sort((a, b) => Number(requested(b)) - Number(requested(a)) || order(a.agentId) - order(b.agentId));
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -125,7 +131,7 @@ export function PermissionsModal() {
   if (questions) {
     return (
       <QuestionForm
-        key={cur.request.id}
+        key={JSON.stringify([cur.agentId, cur.request.id])}
         questions={questions}
         input={cur.request.input as Record<string, unknown> | undefined}
         agentTitle={cur.agentTitle}

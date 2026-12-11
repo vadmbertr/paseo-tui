@@ -1,3 +1,4 @@
+import { isCompacting } from "./compaction";
 /**
  * Client-side FIFO prompt queue per session (`${hostId}:${agentId}`).
  * Paseo's human `send()` always interrupts an active turn on the daemon, so prompts
@@ -83,6 +84,7 @@ function releaseKey(key: string, recheck: () => void) {
 export function usePromptQueueDrainer(ui: UiStore, store: SessionStore, runtimes: RuntimeManager | undefined) {
   useEffect(() => {
     if (!runtimes || typeof runtimes.get !== "function") return;
+    const watches = new Map<string, { stop: () => void; ready: boolean }>();
     const check = () => {
       const hosts = store.getState().hosts;
       // Release any post-send grace lock as soon as the daemon marks the new turn running.
@@ -94,7 +96,12 @@ export function usePromptQueueDrainer(ui: UiStore, store: SessionStore, runtimes
 
       const queuedMap = ui.getState().queuedPrompts;
       const keys = Object.keys(queuedMap);
-      if (keys.length === 0) return;
+      for (const [key, watch] of watches) {
+        if (!queuedMap[key]?.length) {
+          watch.stop();
+          watches.delete(key);
+        }
+      }
       for (const key of keys) {
         if (dispatching.has(key)) continue;
         const queue = queuedMap[key];
@@ -105,8 +112,18 @@ export function usePromptQueueDrainer(ui: UiStore, store: SessionStore, runtimes
         const agentId = key.slice(sep + 1);
         const agent = hosts[hostId]?.agents[agentId];
         if (!agent || agent.archivedAt) continue;
-        if (isSessionRunning(agent) || (agent.pendingPermissions?.length ?? 0) > 0) continue;
         const runtime = runtimes.get(hostId);
+        if (!watches.has(key) && runtime?.watchCompaction) {
+          const watch = { stop: () => {}, ready: false };
+          watches.set(key, watch);
+          watch.stop = runtime.watchCompaction(agentId, () => {
+            if (watches.get(key) !== watch) return;
+            watch.ready = true;
+            check();
+          });
+        }
+        if (watches.get(key)?.ready === false) continue;
+        if (isCompacting(store.getState(), key) || isSessionRunning(agent) || (agent.pendingPermissions?.length ?? 0) > 0) continue;
         if (!runtime || typeof runtime.send !== "function") continue;
 
         // Claim the lock BEFORE mutating `ui` so `ui.subscribe(check)` cannot re-enter for `key`.
@@ -116,7 +133,7 @@ export function usePromptQueueDrainer(ui: UiStore, store: SessionStore, runtimes
           dispatching.delete(key);
           continue;
         }
-        void Promise.resolve(runtime.send(agentId, next))
+        void (async () => runtime.send(agentId, next))()
           .then(() => {
             const latest = store.getState().hosts[hostId]?.agents[agentId];
             if (isSessionRunning(latest)) {
@@ -142,6 +159,8 @@ export function usePromptQueueDrainer(ui: UiStore, store: SessionStore, runtimes
     return () => {
       unsubStore();
       unsubUi();
+      for (const watch of watches.values()) watch.stop();
+      watches.clear();
     };
   }, [ui, store, runtimes]);
 }

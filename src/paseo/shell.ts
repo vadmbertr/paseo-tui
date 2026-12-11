@@ -19,7 +19,7 @@ export async function runShellCommand(ui: UiStore, runtime: HostRuntime, workspa
     size: { rows: 24, cols: 120 },
     name: `! ${command}`.slice(0, 80),
   });
-  ui.actions.pushShellRun({ id: handle.id, command, status: "running", output: "", startedAt: Date.now() });
+  ui.actions.pushShellRun({ id: handle.id, hostId: runtime.id, workspaceId, command, status: "running", output: "", startedAt: Date.now() });
   const controller = new AbortController();
   const finish = (status: "done" | "error") => {
     if (controller.signal.aborted) return;

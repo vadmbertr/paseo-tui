@@ -1,3 +1,4 @@
+import type { CompactionEvent } from "../paseo/compaction";
 import { createStore } from "zustand/vanilla";
 import type { PaseoAgent, PaseoProject, PaseoWorkspace } from "@getpaseo/client";
 import type { HostConfig } from "../config/hosts";
@@ -23,7 +24,10 @@ export interface HostState {
   loaded: { projects: boolean; workspaces: boolean; agents: boolean };
 }
 
+type CompactionState = { local?: boolean; event?: CompactionEvent };
+
 export interface SessionState {
+  compactions: Record<string, CompactionState>;
   hosts: Record<string, HostState>;
   hostOrder: string[];
   activeHostId: string | null;
@@ -58,6 +62,7 @@ export function createSessionStore() {
     hostOrder: [],
     activeHostId: null,
     timelines: {},
+    compactions: {},
     changes: {},
     files: {},
   }));
@@ -71,6 +76,13 @@ export function createSessionStore() {
     });
 
   const actions = {
+    patchCompaction(key: string, patch: CompactionState) {
+      setState((s) => {
+        const { [key]: previous, ...rest } = s.compactions;
+        const next = { ...previous, ...patch };
+        return { compactions: next.local || next.event ? { ...rest, [key]: next } : rest };
+      });
+    },
     addHost(config: HostConfig) {
       setState((s) => ({
         hosts: { ...s.hosts, [config.id]: s.hosts[config.id] ?? newHost(config) },
@@ -95,7 +107,7 @@ export function createSessionStore() {
     setHostConfig(hostId: string, config: HostConfig) {
       patchHost(hostId, () => ({ config }));
     },
-    setServerInfo(hostId: string, info: { serverId?: string; version?: string; hostname?: string }) {
+    setServerInfo(hostId: string, info: { serverId?: string; version?: string | null; hostname?: string | null }) {
       patchHost(hostId, () => ({
         serverId: info.serverId ?? null,
         serverVersion: info.version ?? null,

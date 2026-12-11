@@ -1,3 +1,4 @@
+import { isCompacting, parseCompaction, type CompactionResult } from "./compaction";
 /**
  * One HostRuntime per configured daemon. This (and the rest of src/paseo/) is the
  * only code that talks to @getpaseo/client, so protocol churn stays contained.
@@ -143,7 +144,9 @@ export class HostRuntime {
   }
 
   private async onConnected(isReconnect: boolean) {
-    void this.fetchServerInfo();
+    const info = this.api.daemon.getLastServerInfoMessage();
+    if (info) this.store.actions.setServerInfo(this.id, info);
+    else void this.fetchServerInfo();
     try {
       if (!this.wired) {
         this.wired = true;
@@ -268,6 +271,7 @@ export class HostRuntime {
   // ── Agent actions ────────────────────────────────────────────────────────
 
   send(agentId: string, text: string) {
+    if (isCompacting(this.store.getState(), timelineKey(this.id, agentId))) throw new Error("Session compaction is running.");
     return this.api.agents.ref(agentId).send(text);
   }
 
@@ -426,7 +430,7 @@ export class HostRuntime {
   }
 
   respondToPermission(agentId: string, requestId: string, response: AgentPermissionResponse) {
-    return this.api.agents.ref(agentId).respondToPermission({ requestId, response });
+    return this.api.daemon.respondToPermissionAndWait(agentId, requestId, response);
   }
 
   /** Creates an agent inside a workspace (falls back to its directory). */
@@ -590,6 +594,45 @@ export class HostRuntime {
     return handle.id;
   }
 
+  watchCompaction(agentId: string, onReady?: () => void): Unsub {
+    const key = timelineKey(this.id, agentId);
+    let watch;
+    try {
+      watch = this.api.daemon.observePluginRpc("paseo-box-router", "router.compaction", { agentId });
+    } catch {
+      if (onReady) queueMicrotask(onReady);
+      return () => {};
+    }
+    let released = false;
+    const clearLoading = () => {
+      const current = this.store.getState().compactions[key];
+      if (!current?.local && current?.event?.status === "loading") {
+        this.store.actions.patchCompaction(key, { event: undefined });
+      }
+    };
+    const unsub = watch.subscribe({
+      snapshot: clearLoading,
+      update: (message) => {
+        if (message.type !== "plugin.rpc.event") return;
+        const event = parseCompaction(message.payload.event, agentId);
+        if (event) this.store.actions.patchCompaction(key, { event });
+      },
+      error: clearLoading,
+    });
+    void watch.ready.catch(clearLoading).then(() => {
+      if (!released) onReady?.();
+    });
+    return () => {
+      released = true;
+      unsub();
+      void watch.release().catch(() => {});
+    };
+  }
+
+  async cancelCompaction(agentId: string): Promise<{ canceled: boolean }> {
+    return await this.api.daemon.invokePluginRpc("paseo-box-router", "router.cancel_compaction", { agentId }) as { canceled: boolean };
+  }
+
   /**
    * Compacts an agent via the daemon's `paseo-box-router` plugin (using the highest-capability
    * free Alan model) and hands over either in-place (for `router` sessions) or into a
@@ -598,7 +641,7 @@ export class HostRuntime {
   async compact(
     agentId: string,
     onto?: { provider: string; model: string; modes?: { id: string }[] },
-  ): Promise<{ mode: "in-place" | "replaced"; agentId: string; previousAgentId?: string; compactedBy: string; provider: string; model: string | null }> {
+  ): Promise<CompactionResult> {
     const agent = this.store.getState().hosts[this.id]?.agents[agentId];
     const modeId = onto && agent?.currentModeId && onto.modes?.some((m) => m.id === agent.currentModeId)
       ? agent.currentModeId
@@ -611,7 +654,7 @@ export class HostRuntime {
           ? { agentId, provider: onto.provider, model: onto.model, ...(modeId ? { modeId } : {}), archiveOld: true }
           : { agentId, archiveOld: true },
       );
-      return res as { mode: "in-place" | "replaced"; agentId: string; previousAgentId?: string; compactedBy: string; provider: string; model: string | null };
+      return res as CompactionResult;
     } catch (err) {
       // Only fall back when the daemon could not dispatch the RPC. A failed
       // handover may already have created a replacement.

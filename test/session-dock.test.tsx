@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { testRender } from "@opentui/react/test-utils";
-import { AppContext } from "../src/stores/context";
+import { AppContext, useUi } from "../src/stores/context";
 import { createSessionStore } from "../src/stores/session";
 import { createSettingsStore } from "../src/stores/settings";
 import { DEFAULT_SETTINGS } from "../src/config/settings";
@@ -9,6 +9,9 @@ import { dispatchGlobal, installDispatcher, runCommand } from "../src/keyboard/d
 import { COMMANDS } from "../src/keyboard/commands";
 import { SessionDock } from "../src/ui/agent/SessionDock";
 import { Composer } from "../src/ui/agent/Composer";
+import { ExplorerPanel } from "../src/ui/explorer/ExplorerPanel";
+import { applyStreamEvent } from "../src/paseo/timeline";
+import { visibleChildren } from "../src/paseo/session-family";
 
 const key = (name: string, o: Partial<{ ctrl: boolean; shift: boolean; meta: boolean; sequence: string }> = {}) =>
   ({ name, ctrl: false, meta: false, shift: false, sequence: name, ...o });
@@ -18,7 +21,8 @@ const iso = () => new Date().toISOString();
 /** Host "h", workspace "w", one parent agent "a" plus optional children (via Paseo delegation labels). */
 function harness(children: Record<string, unknown>[] = []) {
   const store = createSessionStore();
-  store.actions.addHost({ id: "h", label: "h", url: "ws://x/ws", serverId: "srv" } as never);
+  store.actions.addHost({ id: "h", label: "h", url: "ws://x/ws" });
+  store.actions.setServerInfo("h", { serverId: "srv" });
   store.actions.setActiveHost("h");
   store.actions.setWorkspaces("h", [{ id: "w", projectId: "p", title: "W", status: "idle" } as never]);
   store.actions.setAgents("h", [
@@ -33,6 +37,9 @@ function harness(children: Record<string, unknown>[] = []) {
   const calls = { cancels: [] as string[], kills: [] as string[], created: [] as unknown[], written: [] as string[], listed: 0, dropped: 0 };
   const observers: Record<string, { snapshot?: unknown; update?: (e: unknown) => void; error?: (e: unknown) => void }[]> = {};
   const runtime = {
+    id: "h",
+    loadChanges: async () => {},
+    listFiles: async () => {},
     cancel: async (id: string) => { calls.cancels.push(id); },
     dropShell: () => { calls.dropped++; },
     api: {
@@ -72,10 +79,15 @@ const child = (id: string, title: string, status = "running", extra: Record<stri
     labels: { "paseo.parent-agent-id": "a", "paseo.parent-server-id": "srv" }, ...extra,
   }) as never;
 
+function DockForActiveAgent({ width }: { width: number }) {
+  const agentId = useUi((s) => s.tabs[tabsKey("h", "w")]?.active);
+  return agentId ? <SessionDock hostId="h" workspaceId="w" agentId={agentId} width={width} /> : null;
+}
+
 const renderDock = async (h: ReturnType<typeof harness>, width = 70) => {
   const t = await testRender(
     <AppContext.Provider value={{ store: h.store, ui: h.ui, runtimes: h.runtimes, settings: h.settings } as never}>
-      <box width={width} height={14}><SessionDock hostId="h" workspaceId="w" agentId="a" width={width} /></box>
+      <box width={width} height={14}><DockForActiveAgent width={width} /></box>
     </AppContext.Provider>,
     { width, height: 14 },
   );
@@ -348,4 +360,81 @@ describe("! shell mode in the prompt", () => {
       t.renderer.destroy();
     }
   });
+});
+
+test("routed families survive backing rotation and update the right panel", async () => {
+  const routed = (id: string, title: string, parent: string, extra: Record<string, unknown> = {}) =>
+    child(id, title, "running", { labels: {
+      "paseo.parent-agent-id": parent, "paseo.parent-server-id": "srv",
+      "paseo.router-front-agent-id": "a", "paseo.router-role": "orchestrator",
+    }, ...extra });
+  const h = harness([
+    child("direct", "Direct"),
+    routed("b1", "Old backing", "a", { archivedAt: iso() }),
+    routed("b2", "New backing", "a"),
+    routed("first", "First worker", "b1"),
+    routed("second", "Second worker", "b2"),
+    routed("other", "Other workspace", "b2", { workspaceId: "other" }),
+    child("remote", "Remote", "running", { labels: { "paseo.parent-agent-id": "b2", "paseo.parent-server-id": "remote" } }),
+  ]);
+  const front = { ...h.store.getState().hosts.h!.agents.a!, provider: "router" };
+  const setBacking = (id: string, history: string[]) => h.store.actions.upsertAgent("h", {
+    ...front,
+    runtimeInfo: { sessionId: "plugin:" + JSON.stringify({ data: { activeBackingAgentId: id, backingHistory: history } }) },
+  } as never);
+  setBacking("b1", []);
+  expect(visibleChildren(h.store.getState().hosts.h, "a").map((a) => a.id)).toEqual(["direct", "first", "second"]);
+  h.store.actions.removeAgent("h", "b1");
+  setBacking("b2", ["b1"]);
+  expect(visibleChildren(h.store.getState().hosts.h, "a").map((a) => a.id)).toEqual(["direct", "first", "second"]);
+
+  h.ui.actions.setPanelTab("changes");
+  const t = await testRender(
+    <AppContext.Provider value={{ store: h.store, ui: h.ui, runtimes: h.runtimes, settings: h.settings } as never}>
+      <ExplorerPanel hostId="h" workspaceId="w" width={46} height={24} />
+    </AppContext.Provider>,
+    { width: 46, height: 24 },
+  );
+  try {
+    await t.renderOnce();
+    expect(t.captureCharFrame()).toContain("Second worker");
+    expect(t.captureCharFrame()).not.toContain("New backing");
+    h.store.actions.upsertAgent("h", { ...h.store.getState().hosts.h!.agents.second!, status: "idle" });
+    await t.renderOnce();
+    expect(t.captureCharFrame()).not.toContain("Second worker");
+  } finally {
+    t.renderer.destroy();
+  }
+});
+
+test("Ctrl+Down shows live shell output and removes completed commands", async () => {
+  const h = harness([child("worker", "Worker"), child("outside", "Outside", "running", { workspaceId: "elsewhere" })]);
+  h.ui.actions.pushShellRun({ id: "outside-pty", hostId: "h", workspaceId: "elsewhere", command: "outside-pty", output: "", status: "running", startedAt: Date.now() });
+  const shell = (id: string, status: string) => h.store.actions.updateTimeline("h:" + id, (timeline) =>
+    applyStreamEvent(timeline, { event: { type: "timeline", item: {
+      type: "tool_call", callId: "call", status, detail: { type: "shell", command: "build " + id, output: "build log" },
+    } } }),
+  );
+  shell("worker", "running");
+  shell("outside", "running");
+  expect(dispatchGlobal(key("down", { ctrl: true }))).toBe(true);
+  expect(h.ui.getState().dock?.tab).toBe("shell");
+  const t = await renderDock(h);
+  try {
+    expect(t.captureCharFrame()).toContain("Worker · build worker");
+    expect(t.captureCharFrame()).not.toContain("outside");
+    t.mockInput.pressEnter();
+    expect(h.ui.getState().modal).toMatchObject({ kind: "info", body: "build log" });
+    h.ui.actions.closeModal();
+    shell("a", "running");
+    shell("worker", "completed");
+    await t.renderOnce();
+    expect(t.captureCharFrame()).toContain("Parent · build a");
+    expect(t.captureCharFrame()).not.toContain("build worker");
+    h.ui.actions.updateTabs(tabsKey("h", "w"), () => ({ tabs: ["a", "worker"], active: "worker", mru: ["worker", "a"] }));
+    await t.renderOnce();
+    expect(t.captureCharFrame()).not.toContain("Parent · build a");
+  } finally {
+    t.renderer.destroy();
+  }
 });

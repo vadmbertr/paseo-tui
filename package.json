@@ -1,6 +1,6 @@
 {
   "name": "paseo-tui",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "paseo-tui: a fast, keyboard-first terminal client for Paseo",
   "license": "Apache-2.0",
   "author": "Achintya",
