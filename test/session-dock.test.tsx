@@ -407,6 +407,55 @@ test("routed families survive backing rotation and update the right panel", asyn
   }
 });
 
+test("compact panel follows a routed specialist whose backing is absent from the agent feed", async () => {
+  const routedChild = (id: string, title: string, overrides: Record<string, unknown> = {}) => child(id, title, "running", {
+    labels: {
+      "paseo.parent-agent-id": "hidden-backing", "paseo.parent-server-id": "srv",
+      "paseo.router-front-agent-id": "a", "paseo.router-role": "fixer",
+    },
+    ...overrides,
+  });
+  const h = harness([
+    routedChild("worker", "Fixer"),
+    routedChild("wrong-workspace", "Other workspace", { workspaceId: "other" }),
+    routedChild("wrong-host", "Other server", { labels: {
+      "paseo.parent-agent-id": "hidden-backing", "paseo.parent-server-id": "remote",
+      "paseo.router-front-agent-id": "a", "paseo.router-role": "fixer",
+    } }),
+  ]);
+  const host = () => h.store.getState().hosts.h!;
+  expect(visibleChildren(host(), "a")).toEqual([]);
+  h.store.actions.upsertAgent("h", { ...host().agents.a!, provider: "router" });
+  expect(visibleChildren(host(), "a").map((agent) => agent.id)).toEqual(["worker"]);
+
+  h.ui.actions.setPanelTab("changes");
+  const t = await testRender(
+    <AppContext.Provider value={{ store: h.store, ui: h.ui, runtimes: h.runtimes, settings: h.settings } as never}>
+      <ExplorerPanel hostId="h" workspaceId="w" width={30} height={8} />
+    </AppContext.Provider>,
+    { width: 30, height: 8 },
+  );
+  try {
+    await t.renderOnce();
+    expect(t.captureCharFrame()).toMatch(/Parent[^\n]*\n[^\n]*● Fixer/);
+    const worker = host().agents.worker!;
+    h.store.actions.upsertAgent("h", {
+      ...worker, status: "idle",
+      pendingPermissions: [{ id: "permission", provider: "claude", name: "ExitPlanMode", kind: "plan" }],
+    });
+    await t.renderOnce();
+    expect(t.captureCharFrame()).toContain("Fixer");
+
+    h.store.actions.upsertAgent("h", { ...worker, status: "idle", pendingPermissions: [] });
+    await t.renderOnce();
+    const frame = t.captureCharFrame();
+    expect(frame).not.toContain("Fixer");
+    expect(frame).toContain("No changes");
+  } finally {
+    t.renderer.destroy();
+  }
+});
+
 test("Ctrl+Down shows live shell output and removes completed commands", async () => {
   const h = harness([child("worker", "Worker"), child("outside", "Outside", "running", { workspaceId: "elsewhere" })]);
   h.ui.actions.pushShellRun({ id: "outside-pty", hostId: "h", workspaceId: "elsewhere", command: "outside-pty", output: "", status: "running", startedAt: Date.now() });

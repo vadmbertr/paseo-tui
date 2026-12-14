@@ -1,5 +1,4 @@
 import { timelineKey } from "../../stores/session";
-import { CompactionPrompt } from "../agent/CompactionPrompt";
 import { shellAgents } from "../../paseo/agent-shell-runs";
 import { useKeyboard } from "@opentui/react";
 import type { TextareaRenderable } from "@opentui/core";
@@ -21,7 +20,7 @@ import { parseSlash, slashCompletion, slashMatches, slashQuery, visibleSlash } f
 import { InlinePrompt, pendingRequests } from "../agent/InlinePrompt";
 import { SessionDock } from "../agent/SessionDock";
 import { TabBar } from "./TabBar";
-import { composerHeight, maxComposerLines } from "../agent/composer-size";
+import { composerHeight, composerLineCount, maxComposerLines, PROMPT_KEY_BINDINGS } from "../agent/composer-size";
 import { ErrorBoundary } from "../ErrorBoundary";
 import * as T from "./tabs-model";
 import { useSelectedWorkspace } from "./use-workspace";
@@ -49,8 +48,7 @@ export function WorkspacePane({ width, height }: { width: number; height: number
   const diffPath = useUi((s) => s.diffPath);
   const filePath = useUi((s) => s.filePath);
   const dockOpen = useUi((s) => !!s.dock);
-  const compaction = useSession((s) => host && tabs.active ? s.compactions[timelineKey(host.config.id, tabs.active)] : undefined);
-  const compactionRows = compaction ? (compaction.event?.text ? 5 : 1) : 0;
+  const compactionLocal = useSession((s) => host && tabs.active ? s.compactions[timelineKey(host.config.id, tabs.active)]?.local : undefined);
   const [pickerCursor, setPickerCursor] = useState(0);
   const composerMaxLines = maxComposerLines(Math.max(6, height - 4));
   const [composerRows, setComposerRows] = useState(composerHeight(1, composerMaxLines));
@@ -66,7 +64,7 @@ export function WorkspacePane({ width, height }: { width: number; height: number
         return replacing === true || (!!a && !a.archivedAt && a.workspaceId === workspace?.id);
       }),
     );
-  }, [key, host?.agents, agentsLoaded, compaction?.local]);
+  }, [key, host?.agents, agentsLoaded, compactionLocal]);
 
   // First visit to a workspace this session: open its most recent agent, like Desktop.
   const autoOpened = useRef(new Set<string>());
@@ -195,7 +193,7 @@ export function WorkspacePane({ width, height }: { width: number; height: number
         ) : null}
         {dockOpen && host && workspace
           ? <SessionDock hostId={host.config.id} workspaceId={workspace.id} agentId="" width={homeWidth} />
-          : <HomeComposer workspace={workspace} defaultCwd={defaultStartDirectory()} width={homeWidth} />}
+          : <HomeComposer workspace={workspace} defaultCwd={defaultStartDirectory()} width={homeWidth} maxLines={Math.max(1, Math.min(composerMaxLines, height - (height >= 14 ? 12 : 6)))} />}
       </box>,
     );
   }
@@ -243,9 +241,8 @@ export function WorkspacePane({ width, height }: { width: number; height: number
               workspaceId={workspace.id}
               agentId={tabs.active}
               width={inner + 1}
-              height={Math.max(3, contentHeight - compactionRows - (showInline ? inlineRows : composerRows))}
+              height={Math.max(3, contentHeight - (showInline ? inlineRows : composerRows))}
             />
-            <CompactionPrompt hostId={host.config.id} agentId={tabs.active} />
             {showInline ? (
               <InlinePrompt agentId={tabs.active} width={inner} onHeight={setInlineRows} />
             ) : (
@@ -277,10 +274,12 @@ function HomeComposer({
   workspace,
   defaultCwd,
   width,
+  maxLines,
 }: {
   workspace: { workspaceDirectory?: string | null; projectRootPath?: string | null; title?: string | null; id: string } | null;
   defaultCwd: string;
   width: number;
+  maxLines: number;
 }) {
   const t = useTheme();
   const { ui, store, runtimes, settings, quit } = useApp();
@@ -289,7 +288,9 @@ function HomeComposer({
   const focused = useUi((s) => s.focus === "composer" && !s.modal && !s.dock);
   const ref = useRef<TextareaRenderable>(null);
   const busy = useRef(false);
+  const textWidth = Math.max(8, width - 4);
   const [draft, setDraft] = useState("");
+  const [lines, setLines] = useState(1);
   const slashPick = useRef<string | null>(null);
   const [slashName, setSlashName] = useState<string | null>(null);
   const pickSlash = (name: string | null) => {
@@ -308,7 +309,9 @@ function HomeComposer({
     runtimes,
   });
   const sync = () => {
-    setDraft(ref.current?.plainText ?? "");
+    const text = ref.current?.plainText ?? "";
+    setDraft(text);
+    setLines(composerLineCount(text, textWidth));
     pickSlash(null);
     cd.resetPick();
   };
@@ -446,6 +449,8 @@ function HomeComposer({
     field.insertText("  ");
     sync();
   });
+  const shown = Math.max(1, Math.min(maxLines, lines));
+  const bar = Array.from({ length: shown }, () => "┃  ").join("\n");
   const matches = focused && !cd.isCdDraft ? slashMatches(draft, slashList) : [];
   const barColor = focused ? t.accent : t.subtle;
   const provider = defaults.provider ?? "router";
@@ -479,7 +484,7 @@ function HomeComposer({
       <box flexDirection="column" backgroundColor={t.raised}>
         <box height={1} flexShrink={0}><text fg={barColor}>{"┃"}</text></box>
         <box flexDirection="row">
-          <text fg={barColor} flexShrink={0}>{"┃  "}</text>
+          <text fg={barColor} flexShrink={0}>{bar}</text>
           <textarea
             ref={ref}
             flexGrow={1}
@@ -491,7 +496,7 @@ function HomeComposer({
             backgroundColor={t.raised}
             focusedBackgroundColor={t.raised}
             cursorColor={t.accent}
-            keyBindings={[{ name: "return", action: "submit" }, { name: "kpenter", action: "submit" }]}
+            keyBindings={PROMPT_KEY_BINDINGS}
             onSubmit={() => void submit()}
             onContentChange={sync}
           />

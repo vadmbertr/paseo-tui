@@ -964,6 +964,101 @@ describe("composer newlines", () => {
       console.error = origError;
     }
   });
+
+  test("startup home prompt inserts newlines on Shift+Enter and Alt+Enter and only submits on plain Enter", async () => {
+    const origError = console.error;
+    console.error = () => {};
+    try {
+      const store = createSessionStore();
+      store.actions.addHost({ id: "h", label: "h", url: "ws://x/ws" });
+      store.actions.setActiveHost("h");
+      store.actions.setWorkspaces("h", [{ id: "w", projectId: "p", title: "W", status: "idle", workspaceDirectory: "/r" } as never]);
+      store.actions.setAgents("h", []);
+      const ui = createUiStore();
+      ui.actions.selectWorkspace("h", "w");
+      ui.actions.setFocus("composer");
+      const created: unknown[] = [];
+      const runtimes = {
+        get: () => ({
+          providers: async () => ({ entries: [{ provider: "router", label: "Router", enabled: true, status: "ready", modes: [{ id: "orchestrator", label: "Orchestrator" }] }] }),
+          createAgent: async (opts: unknown) => { created.push(opts); return { id: "a-new" }; },
+        }),
+      } as never;
+      const settings = createSettingsStore(DEFAULT_SETTINGS, [], { persist: false });
+      const { WorkspacePane } = await import("../src/ui/workspace/WorkspacePane");
+      const t = await testRender(
+        <AppContext.Provider value={{ store, ui, runtimes, settings }}>
+          <box width={90} height={24}><WorkspacePane width={90} height={24} /></box>
+        </AppContext.Provider>,
+        { width: 90, height: 24, kittyKeyboard: true },
+      );
+      await Bun.sleep(25);
+      await t.renderOnce();
+      await t.mockInput.typeText("line1");
+      t.mockInput.pressEnter({ shift: true });
+      await t.mockInput.typeText("line2");
+      t.mockInput.pressEnter({ meta: true });
+      await t.mockInput.typeText("line3");
+      await Bun.sleep(30);
+      await t.renderOnce();
+      expect(created).toEqual([]);
+      const frame = t.captureCharFrame();
+      expect(frame).toContain("line1");
+      expect(frame).toContain("line2");
+      expect(frame).toContain("line3");
+      t.mockInput.pressEnter();
+      await Bun.sleep(40);
+      await t.renderOnce();
+      expect(created).toHaveLength(1);
+      expect((created[0] as { prompt?: string }).prompt).toBe("line1\nline2\nline3");
+      t.renderer.destroy();
+    } finally {
+      console.error = origError;
+    }
+  });
+
+  test("NewAgentModal prompt inserts newlines on Shift+Enter and Alt+Enter and only submits on plain Enter", async () => {
+    const origError = console.error;
+    console.error = () => {};
+    try {
+      const store = createSessionStore();
+      store.actions.addHost({ id: "h", label: "h", url: "ws://x/ws" });
+      store.actions.setActiveHost("h");
+      const ui = createUiStore();
+      const created: unknown[] = [];
+      const runtimes = {
+        get: () => ({
+          providers: async () => ({ entries: [{ provider: "router", label: "Router", enabled: true, status: "ready", modes: [{ id: "orchestrator", label: "Orchestrator" }] }] }),
+          listModels: async () => [{ id: "orchestrator", label: "Orchestrator" }],
+          createAgent: async (opts: unknown) => { created.push(opts); return { id: "a-new" }; },
+        }),
+      } as never;
+      const settings = createSettingsStore(DEFAULT_SETTINGS, [], { persist: false });
+      const t = await testRender(
+        <AppContext.Provider value={{ store, ui, runtimes, settings }}>
+          <box width={90} height={24}><NewAgentModal target={{ hostId: "h", workspaceId: "w", cwd: "/r", label: "r" }} /></box>
+        </AppContext.Provider>,
+        { width: 90, height: 24, kittyKeyboard: true },
+      );
+      for (let i = 0; i < 4; i++) { await Bun.sleep(25); await t.renderOnce(); }
+      await t.mockInput.typeText("first");
+      t.mockInput.pressEnter({ shift: true });
+      await t.mockInput.typeText("second");
+      t.mockInput.pressEnter({ meta: true });
+      await t.mockInput.typeText("third");
+      await Bun.sleep(30);
+      await t.renderOnce();
+      expect(created).toEqual([]);
+      t.mockInput.pressEnter();
+      await Bun.sleep(40);
+      await t.renderOnce();
+      expect(created).toHaveLength(1);
+      expect((created[0] as { prompt?: string }).prompt).toBe("first\nsecond\nthird");
+      t.renderer.destroy();
+    } finally {
+      console.error = origError;
+    }
+  });
 });
 
 describe("Tab in the composer", () => {

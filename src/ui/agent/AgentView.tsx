@@ -9,6 +9,7 @@ import { tabsKey } from "../../stores/ui";
 import { useSyntaxStyle } from "../../theme/syntax";
 import { useTheme } from "../../theme/theme";
 import { GUTTER, TimelineItem } from "./TimelineItem";
+import { Markdown } from "./Markdown";
 import { buildBlocks, summarize, type Block } from "./blocks";
 import { conversationScroll } from "./conversation-handle";
 import type { TimelineEntry } from "../../paseo/timeline";
@@ -44,7 +45,9 @@ export function AgentView({ hostId, workspaceId, agentId, width, height }: {
 }) {
   const t = useTheme();
   const { ui, store, runtimes } = useApp();
+  const key = timelineKey(hostId, agentId);
   const timeline = useTimeline(hostId, agentId);
+  const compaction = useSession((s) => s.compactions[key]);
   const agent = useSession((s) => s.hosts[hostId]?.agents[agentId]);
   const syntaxStyle = useSyntaxStyle();
   const scrollRef = useRef<ScrollBoxRenderable>(null);
@@ -127,7 +130,29 @@ export function AgentView({ hostId, workspaceId, agentId, width, height }: {
   const running = agent ? (agent.activeTurn !== undefined ? !!agent.activeTurn : agent.status === "running" || timeline.turn === "running") : timeline.turn === "running";
   const turnStartedAt = agent?.activeTurn?.startedAt ? Date.parse(agent.activeTurn.startedAt) : undefined;
   const error = timeline.lastError ?? agent?.lastError ?? null;
-  const blocks = buildBlocks(timeline.entries, { running, expandAll, toggled: groupToggles });
+  const compactionEvent = compaction?.event;
+  const compacting = Boolean(compaction?.local || compactionEvent?.status === "loading");
+  const compactionText = compactionEvent?.text.trim() ?? "";
+  const showCompactionBlock = Boolean(compactionEvent && (compactionText || !compacting));
+  const visibleEntries = showCompactionBlock && compactionEvent?.id
+    ? timeline.entries.filter((e) => !(e.item.type === "compaction" && (e.item as { id?: string }).id === compactionEvent.id))
+    : timeline.entries;
+  const blocks = buildBlocks(visibleEntries, { running, expandAll, toggled: groupToggles });
+  let compactionIndex = blocks.length;
+  if (showCompactionBlock) {
+    if (compacting) {
+      compactionIndex = blocks.length;
+    } else if (compaction?.afterEntryKey === null) {
+      compactionIndex = 0;
+    } else if (compaction?.afterEntryKey) {
+      const idx = blocks.findIndex((b) =>
+        b.kind === "activity"
+          ? b.entries.some((e) => e.key === compaction.afterEntryKey)
+          : b.entry.key === compaction.afterEntryKey,
+      );
+      if (idx >= 0) compactionIndex = idx + 1;
+    }
+  }
   // Activity sits one level deeper than the answer: GUTTER + "│ " guide.
   const activityWidth = Math.max(10, innerWidth - GUTTER - 2);
   const lastAnswerKey = [...blocks].reverse().find((b) => b.kind === "answer")?.key;
@@ -153,6 +178,29 @@ export function AgentView({ hostId, workspaceId, agentId, width, height }: {
   const toggleGroup = (b: Extract<Block, { kind: "activity" }>) =>
     setGroupToggles((g) => ({ ...g, [b.key]: !(g[b.key] ?? (b.collapsed || b.hidden > 0 ? false : true)) }));
 
+  const renderCompaction = (first: boolean) => {
+    if (!showCompactionBlock || !compactionEvent) return null;
+    const status = compactionEvent.status;
+    const label = compacting
+      ? "≡ Compacting session…"
+      : status === "canceled"
+        ? "≡ Compaction canceled"
+        : status === "failed"
+          ? "✗ Compaction failed"
+          : "≡ Compaction summary";
+    const labelColor = status === "failed" ? t.error : status === "canceled" ? t.warning : t.subtle;
+    return (
+      <box key={`compaction:${compactionEvent.id}`} flexShrink={0} marginTop={first ? 0 : 1} paddingLeft={GUTTER} flexDirection="column">
+        <text fg={labelColor} wrapMode="none">{label}</text>
+        {compactionText ? (
+          <box marginTop={1} flexShrink={0}>
+            <Markdown content={compactionText} syntaxStyle={syntaxStyle} fg={t.text} streaming={compacting} />
+          </box>
+        ) : null}
+      </box>
+    );
+  };
+
   return (
     <scrollbox
       ref={scrollRef}
@@ -161,7 +209,13 @@ export function AgentView({ hostId, workspaceId, agentId, width, height }: {
       stickyStart="bottom"
       viewportCulling
       scrollY
-      scrollbarOptions={{ visible: false }}
+      verticalScrollbarOptions={{
+        trackOptions: {
+          foregroundColor: t.subtle,
+          backgroundColor: t.element,
+        },
+      }}
+      horizontalScrollbarOptions={{ visible: false }}
       contentOptions={{ flexDirection: "column", paddingRight: 1 }}
     >
       {timeline.hasOlder ? (
@@ -169,42 +223,50 @@ export function AgentView({ hostId, workspaceId, agentId, width, height }: {
           <text fg={t.subtle}>{timeline.loadingOlder ? "Loading earlier messages…" : "Earlier messages · g at the top to load"}</text>
         </box>
       ) : null}
-      {blocks.length === 0 ? (
+      {blocks.length === 0 && !showCompactionBlock && !compacting ? (
         <box flexShrink={0} paddingLeft={GUTTER}>
           <text fg={t.subtle}>{"No messages yet"}</text>
         </box>
       ) : null}
+      {showCompactionBlock && compactionIndex === 0 ? renderCompaction(true) : null}
       {blocks.map((b, i) => (
-        <box key={b.key} flexShrink={0} marginTop={i === 0 ? 0 : 1} flexDirection="column">
-          {b.kind !== "activity" ? (
-            renderEntry(b.entry, innerWidth, running && b.key === lastAnswerKey && i === blocks.length - 1)
-          ) : (
-            <box paddingLeft={GUTTER} flexShrink={0}>
-              <box border={["left"]} customBorderChars={GUIDE} borderColor={t.element} paddingLeft={1} flexDirection="column" flexShrink={0}>
-                {b.collapsed ? (
-                  <box height={1} onMouseDown={() => toggleGroup(b)}>
-                    <text wrapMode="none">
-                      <span fg={t.subtle}>{"▸ "}</span>
-                      <span fg={t.subtle}>{summarize(b.counts)}</span>
-                      {b.counts.failed ? <span fg={t.error}>{` · ${b.counts.failed} failed`}</span> : null}
-                    </text>
-                  </box>
-                ) : (
-                  <>
-                    {b.hidden > 0 ? (
-                      <box height={1} onMouseDown={() => toggleGroup(b)}>
-                        <text fg={t.subtle} wrapMode="none">{`⋯ ${b.hidden} earlier step${b.hidden === 1 ? "" : "s"}`}</text>
-                      </box>
-                    ) : null}
-                    {b.shown.map((entry) => renderEntry(entry, activityWidth))}
-                  </>
-                )}
+        <box key={b.key} flexShrink={0} flexDirection="column">
+          <box flexShrink={0} marginTop={i === 0 && !(showCompactionBlock && compactionIndex === 0) ? 0 : 1} flexDirection="column">
+            {b.kind !== "activity" ? (
+              renderEntry(b.entry, innerWidth, running && b.key === lastAnswerKey && i === blocks.length - 1)
+            ) : (
+              <box paddingLeft={GUTTER} flexShrink={0}>
+                <box border={["left"]} customBorderChars={GUIDE} borderColor={t.element} paddingLeft={1} flexDirection="column" flexShrink={0}>
+                  {b.collapsed ? (
+                    <box height={1} onMouseDown={() => toggleGroup(b)}>
+                      <text wrapMode="none">
+                        <span fg={t.subtle}>{"▸ "}</span>
+                        <span fg={t.subtle}>{summarize(b.counts)}</span>
+                        {b.counts.failed ? <span fg={t.error}>{` · ${b.counts.failed} failed`}</span> : null}
+                      </text>
+                    </box>
+                  ) : (
+                    <>
+                      {b.hidden > 0 ? (
+                        <box height={1} onMouseDown={() => toggleGroup(b)}>
+                          <text fg={t.subtle} wrapMode="none">{`⋯ ${b.hidden} earlier step${b.hidden === 1 ? "" : "s"}`}</text>
+                        </box>
+                      ) : null}
+                      {b.shown.map((entry) => renderEntry(entry, activityWidth))}
+                    </>
+                  )}
+                </box>
               </box>
-            </box>
-          )}
+            )}
+          </box>
+          {showCompactionBlock && compactionIndex === i + 1 ? renderCompaction(false) : null}
         </box>
       ))}
-      {running ? (
+      {compacting ? (
+        <box flexShrink={0} paddingLeft={GUTTER} marginTop={1}>
+          <WorkingLine label="Compacting session…" />
+        </box>
+      ) : running ? (
         <box flexShrink={0} paddingLeft={GUTTER} marginTop={1}>
           <WorkingLine label={workingLabel(timeline.entries)} since={turnStartedAt} />
         </box>

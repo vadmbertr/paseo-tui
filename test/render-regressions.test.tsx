@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
 import { useState, useEffect } from "react";
 import { AgentPicker } from "../src/ui/workspace/AgentPicker";
+import { openTab } from "../src/ui/workspace/tabs-model";
 import { AppRoot, createAppState } from "../src/app-root";
 import { tabsKey } from "../src/stores/ui";
 
@@ -137,7 +138,7 @@ describe("AgentView", () => {
     }
   });
 
-  test("hides the right scrollbar elevator while keeping the conversation scrollable", async () => {
+  test("shows a vertical scrollbar when the conversation overflows while keeping keyboard scrolling working", async () => {
     const origError = console.error;
     console.error = () => {};
     try {
@@ -169,7 +170,7 @@ describe("AgentView", () => {
       await Bun.sleep(20);
       await t.renderOnce();
       const sb = t.renderer.root.getChildren()[0] as any;
-      expect(sb.verticalScrollBar.visible).toBe(false);
+      expect(sb.verticalScrollBar.visible).toBe(true);
       // Keyboard scrolling (g -> top) still moves scrollTop cleanly.
       expect(sb.scrollTop).toBeGreaterThan(0);
       t.mockInput.pressKey("g");
@@ -177,6 +178,53 @@ describe("AgentView", () => {
       await t.renderOnce();
       expect(sb.scrollTop).toBe(0);
       expect(t.captureCharFrame()).toContain("Message line 1");
+      t.renderer.destroy();
+    } finally {
+      console.error = origError;
+    }
+  });
+
+  test("renders compaction output inline in the conversation pane in chronological order without a dismiss control", async () => {
+    const origError = console.error;
+    console.error = () => {};
+    try {
+      const store = createSessionStore();
+      const ui = createUiStore();
+      const settings = createSettingsStore(DEFAULT_SETTINGS, [], { persist: false });
+      store.actions.addHost({ id: "h", label: "h", url: "ws://x/ws" });
+      store.actions.setAgents("h", [{ id: "a", status: "idle", cwd: "/repo", workspaceId: "w", updatedAt: new Date().toISOString() } as any]);
+      const key = timelineKey("h", "a");
+      store.actions.updateTimeline(key, () =>
+        hydrateTimeline(emptyTimeline(), {
+          epoch: "E",
+          endCursor: { epoch: "E", seq: 2 },
+          entries: [
+            { item: { type: "user_message", text: "Earlier question" } },
+            { item: { type: "assistant_message", text: "Earlier answer" } },
+          ],
+        }),
+      );
+      store.actions.patchCompaction(key, {
+        event: { id: "c1", agentId: "a", status: "completed", trigger: "manual", text: "Handover **summary** body" },
+      });
+      store.actions.updateTimeline(key, (s) =>
+        applyStreamEvent(s, { event: { type: "timeline", item: { type: "user_message", text: "Follow-up after compact" } }, seq: 3, epoch: "E" }),
+      );
+      const runtimes = { get: () => ({ openTimeline: () => () => {}, loadOlder: async () => {} }) } as any;
+      const t = await testRender(
+        <AppContext.Provider value={{ store, ui, runtimes, settings }}>
+          <AgentView hostId="h" workspaceId="w" agentId="a" width={70} height={24} />
+        </AppContext.Provider>,
+        { width: 70, height: 24 },
+      );
+      await Bun.sleep(20);
+      await t.renderOnce();
+      const frame = t.captureCharFrame();
+      expect(frame).toContain("Compaction summary");
+      expect(frame).toContain("Handover summary body");
+      expect(frame).not.toContain("Dismiss");
+      expect(frame.indexOf("Earlier answer")).toBeLessThan(frame.indexOf("Handover summary body"));
+      expect(frame.indexOf("Handover summary body")).toBeLessThan(frame.indexOf("Follow-up after compact"));
       t.renderer.destroy();
     } finally {
       console.error = origError;
@@ -321,4 +369,69 @@ describe("busy line", () => {
       console.error = origError;
     }
   });
+});
+
+test("tab close clicks preserve the running session and allow reopening it from the workspace", async () => {
+  const state = createAppState();
+  const key = tabsKey("h", "w");
+  const running = {
+    ...agent, workspaceId: "w", title: "開発作業中の長いセッションタイトル",
+    status: "running", activeTurn: { id: "turn-1" }, updatedAt: "2026-01-03T00:00:00Z",
+  };
+  state.store.actions.addHost({ id: "h", label: "Host", url: "ws://localhost/ws" });
+  state.store.actions.setActiveHost("h");
+  state.store.actions.setWorkspaces("h", [{ id: "w", title: "Workspace" } as never]);
+  state.store.actions.setAgents("h", [
+    running,
+    { ...agent, id: "b", title: "Review", workspaceId: "w", updatedAt: "2026-01-02T00:00:00Z" },
+    { ...agent, id: "c", title: "Design", workspaceId: "w", updatedAt: "2026-01-01T00:00:00Z" },
+  ]);
+  const historyKey = timelineKey("h", running.id);
+  state.store.actions.updateTimeline(historyKey, () =>
+    hydrateTimeline(emptyTimeline(), { epoch: "E", endCursor: { epoch: "E", seq: 1 }, entries: [
+      { item: { type: "assistant_message", text: "Earlier reply" } },
+    ] }),
+  );
+  const history = state.store.getState().timelines[historyKey];
+  state.ui.actions.selectWorkspace("h", "w");
+  state.ui.actions.updateTabs(key, () => ({ tabs: [running.id, "b", "c"], active: "b", mru: ["b", running.id, "c"] }));
+  state.ui.actions.setFocus("main");
+  state.runtimes.get = () => undefined;
+  const t = await testRender(<AppRoot state={state} />, { width: 86, height: 24 });
+  const tabs = () => state.ui.getState().tabs[key];
+  const clickClose = async (index: number) => {
+    await t.renderOnce();
+    const row = t.captureCharFrame().split("\n")[1]!;
+    const matches = [...row.matchAll(/×/g)];
+    expect(matches[index]).toBeDefined();
+    await t.mockMouse.click(Bun.stringWidth(row.slice(0, matches[index]!.index)), 1);
+  };
+  try {
+    await clickClose(2);
+    expect(tabs()).toEqual({ tabs: [running.id, "b"], active: "b", mru: ["b", running.id] });
+    expect(state.ui.getState().focus).toBe("main");
+    await clickClose(1);
+    expect(tabs()?.active).toBe(running.id);
+
+    t.resize(20, 24);
+    await t.renderOnce();
+    expect(t.captureCharFrame().split("\n")[1]).toMatch(/… × +\+/);
+    await clickClose(0);
+    expect(tabs()?.tabs).toEqual([]);
+    expect(tabs()?.active).toBeNull();
+    expect(state.store.getState().hosts.h!.agents[running.id]).toMatchObject({
+      status: "running", activeTurn: running.activeTurn,
+    });
+    expect(state.store.getState().timelines[historyKey]).toBe(history);
+
+    await t.renderOnce();
+    t.resize(86, 24);
+    state.ui.actions.updateTabs(key, (tabs) => openTab(tabs, running.id));
+    await t.renderOnce();
+    expect(tabs()?.active).toBe(running.id);
+    expect(t.captureCharFrame()).toContain("Earlier reply");
+  } finally {
+    t.renderer.destroy();
+    await state.runtimes.disposeAll();
+  }
 });

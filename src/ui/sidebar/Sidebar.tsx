@@ -287,9 +287,8 @@ function SessionFootprintPane({
   const [state, setState] = useState<{
     agentId: string | null;
     footprint: Coverage | null;
-    subagentCount: number;
     unavailable: boolean;
-  }>({ agentId: null, footprint: null, subagentCount: 0, unavailable: false });
+  }>({ agentId: null, footprint: null, unavailable: false });
 
   const activitySig = useMemo(() => {
     if (!host || !activeAgentId) return "";
@@ -309,7 +308,7 @@ function SessionFootprintPane({
     if (connectionStatus === "connecting" || connectionStatus === "disconnected") {
       return;
     }
-    const runtime = runtimes.get(hostId) as { sessionFootprint?: (id: string) => Promise<{ footprint: unknown; subagentCount: number }> } | undefined;
+    const runtime = runtimes.get(hostId) as { sessionFootprint?: (id: string) => Promise<{ footprint: unknown }> } | undefined;
     if (!runtime || typeof runtime.sessionFootprint !== "function") {
       prevAgentRef.current = activeAgentId;
       return;
@@ -326,7 +325,6 @@ function SessionFootprintPane({
           setState({
             agentId: activeAgentId,
             footprint: parsed,
-            subagentCount: res.subagentCount,
             unavailable: false,
           });
         }
@@ -335,7 +333,7 @@ function SessionFootprintPane({
           setState((prev) =>
             prev.agentId === activeAgentId && prev.footprint
               ? prev
-              : { agentId: activeAgentId, footprint: null, subagentCount: 0, unavailable: true },
+              : { agentId: activeAgentId, footprint: null, unavailable: true },
           );
         }
       }
@@ -355,7 +353,6 @@ function SessionFootprintPane({
 
   const current = state.agentId === activeAgentId ? state : null;
   const fp = current?.footprint ?? null;
-  const subagents = current?.subagentCount ?? 0;
 
   const kv = (label: string, val: string) => {
     const v = truncate(val, Math.max(3, inner - 6));
@@ -371,13 +368,7 @@ function SessionFootprintPane({
     );
   };
 
-  const sessionTitle = activeAgent?.title || "Untitled session";
-  const subSuffix = subagents > 0 ? ` · +${subagents} subagent${subagents === 1 ? "" : "s"}` : "";
-  const subShort = subagents > 0 ? ` +${subagents}` : "";
-  const titleMax = Math.max(4, inner - Bun.stringWidth(subSuffix));
-  const useFullSub = Bun.stringWidth(subSuffix) + 6 <= inner;
-  const shownTitle = truncate(sessionTitle, useFullSub ? titleMax : Math.max(4, inner - Bun.stringWidth(subShort)));
-  const shownSub = subagents > 0 ? (useFullSub ? subSuffix : subShort) : "";
+  const shownTitle = truncate(activeAgent?.title || "Untitled session", inner);
 
   const co2eVal = fp ? (fp.co2eGrams.max === 0 ? "0 g" : co2eRange(fp.co2eGrams)) : "—";
   const energyVal = fp ? (fp.energyKWh.max === 0 ? "0 Wh" : energyRange(fp.energyKWh)) : "—";
@@ -413,7 +404,6 @@ function SessionFootprintPane({
           {innerRows >= 4 ? (
             <text wrapMode="none">
               <span fg={t.text} attributes={TextAttributes.BOLD}>{shownTitle}</span>
-              {shownSub ? <span fg={t.subtle}>{shownSub}</span> : null}
             </text>
           ) : null}
           {innerRows >= 6 ? <box height={1} flexShrink={0} /> : null}

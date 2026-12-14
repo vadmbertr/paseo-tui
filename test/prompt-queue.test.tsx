@@ -5,8 +5,9 @@ import { AppContext } from "../src/stores/context";
 import { createSessionStore } from "../src/stores/session";
 import { createSettingsStore } from "../src/stores/settings";
 import { createUiStore, tabsKey } from "../src/stores/ui";
+import { emptyTimeline, hydrateTimeline } from "../src/paseo/timeline";
+import { AgentView } from "../src/ui/agent/AgentView";
 import { Composer } from "../src/ui/agent/Composer";
-import { CompactionPrompt } from "../src/ui/agent/CompactionPrompt";
 
 describe("FIFO prompt queueing during running turns", () => {
   test("submitting messages while running queues them without interrupting, then dispatches FIFO as turns finish", async () => {
@@ -28,6 +29,7 @@ describe("FIFO prompt queueing during running turns", () => {
         currentModeId: "orchestrator",
       };
       store.actions.setAgents("h", [baseAgent as never]);
+      store.actions.updateTimeline("h:a", () => hydrateTimeline(emptyTimeline(), { epoch: "E", entries: [] }));
 
       const ui = createUiStore();
       ui.actions.selectWorkspace("h", "w");
@@ -39,6 +41,7 @@ describe("FIFO prompt queueing during running turns", () => {
       const cancels: string[] = [];
       const runtimes = {
         get: () => ({
+          openTimeline: () => () => {},
           watchCompaction: (_id: string, ready: () => void) => {
             watchReady = ready;
             return () => {};
@@ -57,9 +60,12 @@ describe("FIFO prompt queueing during running turns", () => {
 
       const t = await testRender(
         <AppContext.Provider value={{ store, ui, runtimes, settings } as never}>
-          <box width={90} height={20}><CompactionPrompt hostId="h" agentId="a" /><Composer hostId="h" agentId="a" width={90} /></box>
+          <box width={90} height={24} flexDirection="column">
+            <AgentView hostId="h" workspaceId="w" agentId="a" width={90} height={14} />
+            <Composer hostId="h" agentId="a" width={90} />
+          </box>
         </AppContext.Provider>,
-        { width: 90, height: 20 },
+        { width: 90, height: 24 },
       );
       const settle = async () => {
         await Bun.sleep(25);
@@ -103,12 +109,18 @@ describe("FIFO prompt queueing during running turns", () => {
         await settle();
         expect(sent).toEqual([]);
         expect(ui.getState().drafts["h:a"]).toBe("Draft during handover");
-        expect(t.captureCharFrame()).toContain("Compacting session");
-        expect(t.captureCharFrame()).toContain("Working summary");
+        const compactFrame = t.captureCharFrame();
+        expect(compactFrame).toContain("Compacting session");
+        expect(compactFrame).toContain("Working summary");
+        expect(compactFrame).not.toContain("Dismiss");
         expect(ui.getState().queuedPrompts["h:a"]).toEqual(["First follow-up", "Second follow-up"]);
 
         store.actions.patchCompaction("h:a", { event: { ...handover, status: "completed" } });
         await settle();
+        const doneFrame = t.captureCharFrame();
+        expect(doneFrame).toContain("Compaction summary");
+        expect(doneFrame).toContain("Working summary");
+        expect(doneFrame).not.toContain("Dismiss");
         expect(sent).toEqual(["First follow-up"]);
         expect(ui.getState().queuedPrompts["h:a"]).toEqual(["Second follow-up"]);
 
@@ -144,6 +156,7 @@ describe("FIFO prompt queueing during running turns", () => {
         currentModeId: "orchestrator",
       };
       store.actions.setAgents("h", [baseAgent as never]);
+      store.actions.updateTimeline("h:a", () => hydrateTimeline(emptyTimeline(), { epoch: "E", entries: [] }));
 
       const ui = createUiStore();
       ui.actions.selectWorkspace("h", "w");

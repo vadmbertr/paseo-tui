@@ -67,10 +67,15 @@ export function ExplorerPanel({ hostId, workspaceId, width, height, openUrl = de
   const host = useSession((s) => s.hosts[hostId]);
   const activeId = useUi((s) => s.tabs[tabsKey(hostId, workspaceId)]?.active);
   const agent = activeId ? host?.agents[activeId] : undefined;
-  const children = visibleChildren(host, activeId ?? undefined).filter(childIsActive);
-  const sessionRows = agent && children.length && height >= 9 ? Math.min(children.length + 1, Math.floor(height / 3)) : 0;
+  const children = agent?.workspaceId === workspaceId
+    ? visibleChildren(host, activeId ?? undefined).filter(childIsActive)
+    : [];
+  const contentRows = Math.max(0, height - 3);
+  const sessionRows = children.length && contentRows >= 2
+    ? Math.min(children.length + 1, Math.max(2, Math.floor(height / 3)))
+    : 0;
   const inner = Math.max(10, width - 4);
-  const bodyHeight = Math.max(4, height - 3 - sessionRows);
+  const bodyHeight = contentRows - sessionRows;
   const labels = tabLabels({ changeCount: state.files.length, prNumber: state.pr?.number, compact: inner < 34 });
   const title = state.checkout?.branch ? ` ${truncate(state.checkout.branch, Math.max(6, width - 6))} ` : " Workspace ";
 
@@ -109,9 +114,13 @@ export function ExplorerPanel({ hostId, workspaceId, width, height, openUrl = de
           })}
         </box>
       ) : null}
-      {tab === "files" ? <FilesTab hostId={hostId} workspaceId={workspaceId} width={inner} height={bodyHeight} /> : null}
-      {tab === "changes" ? <ChangesTab hostId={hostId} workspaceId={workspaceId} width={inner} height={bodyHeight} /> : null}
-      {tab === "pr" ? <PrTab hostId={hostId} workspaceId={workspaceId} width={inner} height={bodyHeight} openUrl={openUrl} /> : null}
+      {bodyHeight > 0 ? (
+        <box height={bodyHeight} flexShrink={0} overflow="hidden">
+          {tab === "files" ? <FilesTab hostId={hostId} workspaceId={workspaceId} width={inner} height={bodyHeight} /> : null}
+          {tab === "changes" ? <ChangesTab hostId={hostId} workspaceId={workspaceId} width={inner} height={bodyHeight} /> : null}
+          {tab === "pr" ? <PrTab hostId={hostId} workspaceId={workspaceId} width={inner} height={bodyHeight} openUrl={openUrl} /> : null}
+        </box>
+      ) : null}
     </box>
   );
 }

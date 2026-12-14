@@ -42,7 +42,11 @@ export function visibleChildren(host: AgentHost | null | undefined, parentId: st
     if (agent.id === parent.id || agent.workspaceId !== parent.workspaceId ||
       agent.archivedAt || agent.status === "closed" || backingIds.has(agent.id)) return false;
     const address = getParentAddressFromLabels(agent.labels, localServer);
-    return address?.serverId === localServer && (address.agentId === parent.id || backingIds.has(address.agentId));
+    if (!address || address.serverId !== localServer) return false;
+    if (address.agentId === parent.id || backingIds.has(address.agentId)) return true;
+    // The default feed can omit hidden backings before the front records their IDs.
+    return parent.provider === "router" && !host.agents[address.agentId] &&
+      agent.labels?.["paseo.router-front-agent-id"] === parent.id;
   });
 }
 

@@ -209,9 +209,11 @@ test("EmissionsModal centers wrt left pane, toggles ? Orders of magnitude, and S
   };
   try {
     await waitFor("Session footprint");
-    await waitFor("+2 subagents");
+    await waitFor("2.1–2.7 g");
     const sidebarFrame = t.captureCharFrame();
     expect(sidebarFrame).toContain("Auth refactor");
+    expect(sidebarFrame).not.toContain("Auth refactor +2");
+    expect(sidebarFrame).not.toContain("+2 subagents");
     expect(sidebarFrame).toContain("2.1–2.7 g");
     expect(sidebarFrame).toContain("25–31 mWh");
     expect(sidebarFrame).toContain("6.5–8.2 mL");

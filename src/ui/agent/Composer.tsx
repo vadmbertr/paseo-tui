@@ -9,7 +9,7 @@ import { truncate } from "../text";
 import { composerHandle } from "./composer-handle";
 import { parseSlash, SLASH_COMMANDS, slashCompletion, slashMatches, slashQuery, visibleSlash, type SlashCommand, type SlashCtx } from "./slash";
 import { CdMenu, useCdAutocomplete } from "./cd-complete";
-import { composerHeight, composerLineCount } from "./composer-size";
+import { composerHeight, composerLineCount, PROMPT_KEY_BINDINGS } from "./composer-size";
 import { browseHistory, shouldBrowse, type Browse } from "./history";
 import { dockOpenable } from "../../keyboard/commands";
 import { runCommand } from "../../keyboard/dispatch";
@@ -315,6 +315,7 @@ export function Composer({ hostId, agentId, width, maxLines = COMPOSER_MAX_LINES
   });
 
   const running = isSessionRunning(agent);
+  const compacting = useSession((s) => isCompacting(s, draftKey));
   const interruptArmed = useUi((x) => !!x.interruptArmed && x.interruptArmed.key === draftKey && x.interruptArmed.until > Date.now());
   useEffect(() => {
     if (!running && ui.getState().interruptArmed?.key === draftKey) {
@@ -422,15 +423,7 @@ export function Composer({ hostId, agentId, width, maxLines = COMPOSER_MAX_LINES
             backgroundColor={t.raised}
             focusedBackgroundColor={t.raised}
             cursorColor={t.accent}
-            // Specific bindings first: a plain `return` binding would also swallow shift+return,
-            // which submitted half-typed messages instead of adding a line.
-            keyBindings={[
-              { name: "return", shift: true, action: "newline" },
-              { name: "return", meta: true, action: "newline" },
-              { name: "linefeed", action: "newline" },
-              { name: "return", action: "submit" },
-              { name: "kpenter", action: "submit" },
-            ]}
+            keyBindings={PROMPT_KEY_BINDINGS}
             onSubmit={() => void send()}
             onContentChange={sync}
           />
@@ -458,6 +451,8 @@ export function Composer({ hostId, agentId, width, maxLines = COMPOSER_MAX_LINES
       <box height={1} flexDirection="row" justifyContent="space-between" flexShrink={0}>
         {running ? (
           <InterruptIndicator label={interruptArmed ? "press esc again to interrupt" : "esc interrupt"} armed={interruptArmed} />
+        ) : compacting ? (
+          <InterruptIndicator label="esc cancel compaction" />
         ) : (
           <text fg={t.subtle} wrapMode="none">{left}</text>
         )}

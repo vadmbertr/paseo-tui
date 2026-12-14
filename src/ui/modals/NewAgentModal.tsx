@@ -9,6 +9,7 @@ import { openTab } from "../workspace/tabs-model";
 import { Skeleton, WorkingLine } from "../motion/Motion";
 import { truncate } from "../text";
 import { Overlay, overlayInner } from "./Overlay";
+import { PROMPT_KEY_BINDINGS } from "../agent/composer-size";
 import { SelectList } from "./SelectList";
 import { modelLabel, normalizeModels, usableProviders, type ProviderInfo } from "./simple";
 
@@ -264,11 +265,7 @@ export function NewAgentModal({ target }: { target?: AgentTarget }) {
                 backgroundColor={t.overlay}
                 focusedBackgroundColor={t.overlay}
                 cursorColor={t.accent}
-                keyBindings={[
-                  { name: "return", action: "submit" },
-                  { name: "return", shift: true, action: "newline" },
-                  { name: "linefeed", action: "newline" },
-                ]}
+                keyBindings={PROMPT_KEY_BINDINGS}
                 onMouseDown={(event) => {
                   if (event.button !== 0) return;
                   if (busy) event.preventDefault();

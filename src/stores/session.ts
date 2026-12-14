@@ -24,7 +24,7 @@ export interface HostState {
   loaded: { projects: boolean; workspaces: boolean; agents: boolean };
 }
 
-type CompactionState = { local?: boolean; event?: CompactionEvent };
+type CompactionState = { local?: boolean; event?: CompactionEvent; afterEntryKey?: string | null };
 
 export interface SessionState {
   compactions: Record<string, CompactionState>;
@@ -80,7 +80,23 @@ export function createSessionStore() {
       setState((s) => {
         const { [key]: previous, ...rest } = s.compactions;
         const next = { ...previous, ...patch };
-        return { compactions: next.local || next.event ? { ...rest, [key]: next } : rest };
+        if (!next.local && !next.event) return { compactions: rest };
+        const starting =
+          !previous
+          || (patch.local === true && !previous.local)
+          || (patch.event?.id !== undefined && patch.event.id !== previous.event?.id);
+        if (starting && patch.afterEntryKey === undefined) {
+          const entries = s.timelines[key]?.entries ?? [];
+          let anchor: string | null = null;
+          for (let i = entries.length - 1; i >= 0; i--) {
+            if (entries[i]!.item.type !== "compaction") {
+              anchor = entries[i]!.key;
+              break;
+            }
+          }
+          next.afterEntryKey = anchor;
+        }
+        return { compactions: { ...rest, [key]: next } };
       });
     },
     addHost(config: HostConfig) {

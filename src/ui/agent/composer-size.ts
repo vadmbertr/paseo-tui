@@ -1,3 +1,20 @@
+import type { KeyBinding } from "@opentui/core";
+
+/**
+ * Shared prompt textarea bindings: Shift/Alt+Enter and Ctrl+J add a newline,
+ * while plain Enter submits. Specific modifier bindings come first and also
+ * override OpenTUI's default meta+return/meta+kpenter submit bindings.
+ */
+export const PROMPT_KEY_BINDINGS: KeyBinding[] = [
+  { name: "return", shift: true, action: "newline" },
+  { name: "return", meta: true, action: "newline" },
+  { name: "kpenter", shift: true, action: "newline" },
+  { name: "kpenter", meta: true, action: "newline" },
+  { name: "linefeed", action: "newline" },
+  { name: "return", action: "submit" },
+  { name: "kpenter", action: "submit" },
+];
+
 /**
  * Composer sizing, after Paseo Desktop: the box grows with what you type and stops at
  * half the window (Desktop: 160px or 50% of the window, whichever is larger). Beyond the
