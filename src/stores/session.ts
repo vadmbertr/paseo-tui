@@ -2,7 +2,7 @@ import type { CompactionEvent } from "../paseo/compaction";
 import { createStore } from "zustand/vanilla";
 import type { PaseoAgent, PaseoProject, PaseoWorkspace } from "@getpaseo/client";
 import type { HostConfig } from "../config/hosts";
-import { emptyTimeline, type TimelineState } from "../paseo/timeline";
+import { emptyTimeline, type TimelineCursor, type TimelineState } from "../paseo/timeline";
 import { emptyChanges, type ChangesState } from "../paseo/changes";
 import { emptyFiles, type FilesState } from "../paseo/files";
 
@@ -24,7 +24,12 @@ export interface HostState {
   loaded: { projects: boolean; workspaces: boolean; agents: boolean };
 }
 
-type CompactionState = { local?: boolean; event?: CompactionEvent; afterEntryKey?: string | null };
+type CompactionState = {
+  local?: boolean;
+  event?: CompactionEvent;
+  afterEntryKey?: string | null;
+  afterCursor?: TimelineCursor;
+};
 
 export interface SessionState {
   compactions: Record<string, CompactionState>;
@@ -84,17 +89,11 @@ export function createSessionStore() {
         const starting =
           !previous
           || (patch.local === true && !previous.local)
-          || (patch.event?.id !== undefined && patch.event.id !== previous.event?.id);
-        if (starting && patch.afterEntryKey === undefined) {
-          const entries = s.timelines[key]?.entries ?? [];
-          let anchor: string | null = null;
-          for (let i = entries.length - 1; i >= 0; i--) {
-            if (entries[i]!.item.type !== "compaction") {
-              anchor = entries[i]!.key;
-              break;
-            }
-          }
-          next.afterEntryKey = anchor;
+          || (!previous.local && patch.event?.id !== undefined && patch.event.id !== previous.event?.id);
+        if (starting) {
+          const timeline = s.timelines[key];
+          next.afterEntryKey = timeline?.entries.at(-1)?.key ?? null;
+          next.afterCursor = timeline?.epoch ? { epoch: timeline.epoch, seq: timeline.lastSeq } : undefined;
         }
         return { compactions: { ...rest, [key]: next } };
       });

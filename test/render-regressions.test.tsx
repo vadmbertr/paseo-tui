@@ -194,22 +194,21 @@ describe("AgentView", () => {
       store.actions.addHost({ id: "h", label: "h", url: "ws://x/ws" });
       store.actions.setAgents("h", [{ id: "a", status: "idle", cwd: "/repo", workspaceId: "w", updatedAt: new Date().toISOString() } as any]);
       const key = timelineKey("h", "a");
+      const history = [
+        { item: { type: "user_message", text: "Earlier question" } as const, seqStart: 1 },
+        { item: { type: "assistant_message", text: "Earlier answer" } as const, seqStart: 2 },
+        { item: { type: "notification", level: "info", message: "Hidden notice" } as const, seqStart: 3 },
+      ];
       store.actions.updateTimeline(key, () =>
         hydrateTimeline(emptyTimeline(), {
           epoch: "E",
-          endCursor: { epoch: "E", seq: 2 },
-          entries: [
-            { item: { type: "user_message", text: "Earlier question" } },
-            { item: { type: "assistant_message", text: "Earlier answer" } },
-          ],
+          endCursor: { epoch: "E", seq: 3 },
+          entries: history,
         }),
       );
       store.actions.patchCompaction(key, {
         event: { id: "c1", agentId: "a", status: "completed", trigger: "manual", text: "Handover **summary** body" },
       });
-      store.actions.updateTimeline(key, (s) =>
-        applyStreamEvent(s, { event: { type: "timeline", item: { type: "user_message", text: "Follow-up after compact" } }, seq: 3, epoch: "E" }),
-      );
       const runtimes = { get: () => ({ openTimeline: () => () => {}, loadOlder: async () => {} }) } as any;
       const t = await testRender(
         <AppContext.Provider value={{ store, ui, runtimes, settings }}>
@@ -217,15 +216,39 @@ describe("AgentView", () => {
         </AppContext.Provider>,
         { width: 70, height: 24 },
       );
-      await Bun.sleep(20);
-      await t.renderOnce();
-      const frame = t.captureCharFrame();
-      expect(frame).toContain("Compaction summary");
-      expect(frame).toContain("Handover summary body");
-      expect(frame).not.toContain("Dismiss");
-      expect(frame.indexOf("Earlier answer")).toBeLessThan(frame.indexOf("Handover summary body"));
-      expect(frame.indexOf("Handover summary body")).toBeLessThan(frame.indexOf("Follow-up after compact"));
-      t.renderer.destroy();
+      const expectInOrder = async (...lines: string[]) => {
+        await Bun.sleep(20);
+        await t.renderOnce();
+        const frame = t.captureCharFrame();
+        expect(frame).toContain("Compaction summary");
+        expect(frame).not.toContain("Dismiss");
+        let last = -1;
+        for (const line of lines) {
+          const index = frame.indexOf(line);
+          expect(index).toBeGreaterThan(last);
+          last = index;
+        }
+      };
+      try {
+        await expectInOrder("Earlier answer", "Handover summary body");
+        const followUp = { type: "user_message", text: "Follow-up after compact" } as const;
+        const reply = { type: "assistant_message", text: "Follow-up reply" } as const;
+        store.actions.updateTimeline(key, (s) => applyStreamEvent(s, { event: { type: "timeline", item: followUp }, seq: 4, epoch: "E" }));
+        store.actions.updateTimeline(key, (s) => applyStreamEvent(s, { event: { type: "timeline", item: reply }, seq: 5, epoch: "E" }));
+        await expectInOrder("Earlier answer", "Handover summary body", "Follow-up after compact", "Follow-up reply");
+        store.actions.updateTimeline(key, (state) => hydrateTimeline(state, {
+          epoch: "E",
+          endCursor: { epoch: "E", seq: 5 },
+          entries: [
+            ...history,
+            { item: followUp, seqStart: 4 },
+            { item: reply, seqStart: 5 },
+          ],
+        }));
+        await expectInOrder("Earlier answer", "Handover summary body", "Follow-up after compact", "Follow-up reply");
+      } finally {
+        t.renderer.destroy();
+      }
     } finally {
       console.error = origError;
     }

@@ -35,6 +35,7 @@ export function Sidebar({ height, width, overlay = false, onClose }: { height: n
       host
         ? buildSidebarRows({
             hostId: host.config.id,
+            serverId: host.serverId,
             projects: host.projects,
             workspaces: host.workspaces,
             agents: host.agents,
@@ -43,7 +44,7 @@ export function Sidebar({ height, width, overlay = false, onClose }: { height: n
             selectedWorkspaceId: selected,
           })
         : [],
-    [host?.config.id, host?.projects, host?.workspaces, host?.agents, collapsed, allTabs, selected],
+    [host?.config.id, host?.serverId, host?.projects, host?.workspaces, host?.agents, collapsed, allTabs, selected],
   );
   const cursor = resolveCursor(rows, cursorRaw);
   // Key handlers read live values: several keys can arrive before React re-renders.
@@ -184,7 +185,9 @@ export function Sidebar({ height, width, overlay = false, onClose }: { height: n
           if (collapsed[row.key]) return ui.actions.setCursor(row.projectKey);
           return ui.actions.toggleCollapsed(row.key, true);
         }
-        if (row?.kind === "session") return ui.actions.setCursor(row.projectKey);
+        if (row?.kind === "session") {
+          return ui.actions.setCursor(row.parentAgentId ? sessionKey(hostId, row.workspaceId, row.parentAgentId) : row.projectKey);
+        }
         return;
       case "escape":
         if (!overlay) {
@@ -489,12 +492,13 @@ function Row(props: {
           : row.status === "running"
             ? { text: "running", color: t.subtle }
             : null;
-    const textWidth = Math.max(4, width - 6 - (badge ? badge.text.length + 1 : 0));
+    const indent = row.parentAgentId ? "    " : "  ";
+    const textWidth = Math.max(4, width - 4 - indent.length - (badge ? badge.text.length + 1 : 0));
     return (
       <box height={1} flexShrink={0} backgroundColor={bg} onMouseDown={props.onMouse}>
         <text>
           <span fg={row.isActive ? t.accent : t.subtle}>{row.isActive ? "▌" : " "}</span>
-          <span>{"  "}</span>
+          <span>{indent}</span>
           {row.status === "running" ? <SpinnerSpan color={g.color} /> : <span fg={g.color}>{g.glyph}</span>}
           <span>{" "}</span>
           <span fg={row.hasOpenTab || row.isActive ? t.text : t.muted}>

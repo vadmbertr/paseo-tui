@@ -4,6 +4,7 @@
  */
 import { isDelegatedAgent } from "@getpaseo/protocol/agent-labels";
 import type { PaseoAgent, PaseoProject, PaseoWorkspace } from "@getpaseo/client";
+import { childIsActive, visibleChildren } from "../../paseo/session-family";
 import { tabsKey } from "../../stores/ui";
 import type { WorkspaceTabs } from "../workspace/tabs-model";
 
@@ -54,6 +55,7 @@ export interface SessionRow {
   workspaceKey: string;
   workspaceId: string;
   agentId: string;
+  parentAgentId?: string;
   label: string;
   provider: string;
   model: string | null;
@@ -69,6 +71,7 @@ export type SidebarRow = ProjectRow | WorkspaceRow | SessionRow;
 
 export interface SidebarInput {
   hostId: string;
+  serverId?: string | null;
   projects: Record<string, PaseoProject>;
   workspaces: Record<string, PaseoWorkspace>;
   agents: Record<string, PaseoAgent>;
@@ -87,9 +90,8 @@ export const workspaceKey = (hostId: string, workspaceId: string) => `${hostId}:
 export const sessionKey = (hostId: string, workspaceId: string, agentId: string) => `${workspaceKey(hostId, workspaceId)}:agent:${agentId}`;
 
 /**
- * Sessions the sidebar lists: top-level agents of a live workspace, without
- * delegated subagents, background runs or router backing records (those stay
- * reachable through /subagents and the routers' front agents).
+ * Root sessions of a live workspace. Active delegated children are listed
+ * under their root session.
  */
 export function isVisibleTopLevelSession(agent: PaseoAgent): boolean {
   if (!agent.workspaceId || agent.archivedAt) return false;
@@ -137,7 +139,8 @@ export function workspaceBranch(w: PaseoWorkspace): string | null {
 }
 
 export function buildSidebarRows(input: SidebarInput): SidebarRow[] {
-  const { hostId, projects, workspaces, agents, collapsed, tabs, selectedWorkspaceId } = input;
+  const { hostId, serverId = null, projects, workspaces, agents, collapsed, tabs, selectedWorkspaceId } = input;
+  const host = { agents, serverId };
   const stats = agentStatsByWorkspace(agents);
 
   const byProject = new Map<string, PaseoWorkspace[]>();
@@ -185,7 +188,7 @@ export function buildSidebarRows(input: SidebarInput): SidebarRow[] {
       status: STATUS_PRIORITY.find((s) => statuses.has(s)) ?? null,
     });
     if (isCollapsed) continue;
-    for (const a of sessions) {
+    const appendSession = (a: PaseoAgent, parentAgentId?: string) => {
       const wsId = a.workspaceId!;
       const wsTabs = tabs?.[tabsKey(hostId, wsId)];
       rows.push({
@@ -195,6 +198,7 @@ export function buildSidebarRows(input: SidebarInput): SidebarRow[] {
         workspaceKey: workspaceKey(hostId, wsId),
         workspaceId: wsId,
         agentId: a.id,
+        parentAgentId,
         label: a.title || "Untitled agent",
         provider: a.provider,
         model: a.model ?? null,
@@ -204,6 +208,12 @@ export function buildSidebarRows(input: SidebarInput): SidebarRow[] {
         hasOpenTab: wsTabs?.tabs.includes(a.id) ?? false,
         isActive: selectedWorkspaceId === wsId && wsTabs?.active === a.id,
       });
+    };
+    for (const session of sessions) {
+      appendSession(session);
+      for (const child of visibleChildren(host, session.id).filter(childIsActive)) {
+        appendSession(child, session.id);
+      }
     }
   }
   return rows;

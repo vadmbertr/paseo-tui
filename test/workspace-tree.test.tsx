@@ -179,6 +179,39 @@ describe("workspace tree model", () => {
 });
 
 describe("workspace tree in the app", () => {
+  test("lists running and waiting subagents under their main session in Workspaces", async () => {
+    await quiet(async () => {
+      const state = appState();
+      state.store.actions.setServerInfo("h", { serverId: "local" });
+      const parent = state.store.getState().hosts.h!.agents.a1!;
+      state.store.actions.upsertAgent("h", { ...parent, provider: "router" });
+      const childLabels = {
+        "paseo.parent-agent-id": "hidden-backing",
+        "paseo.parent-server-id": "local",
+        "paseo.router-front-agent-id": "a1",
+        "paseo.router-role": "fixer",
+      };
+      state.store.actions.upsertAgent("h", agent("run", "w1", { title: "Active worker", status: "running", labels: childLabels }));
+      state.store.actions.upsertAgent("h", agent("wait", "w1", { title: "Waiting worker", pendingPermissions: [{ id: "p1" }], labels: childLabels }));
+      state.store.actions.upsertAgent("h", agent("done", "w1", { title: "Finished worker", labels: childLabels }));
+      const t = await testRender(<AppRoot state={state} />, { width: 132, height: 38 });
+      try {
+        await t.renderOnce();
+        const frame = t.captureCharFrame();
+        expect(frame).toMatch(/Agent One[^\n]*\n[^\n]*Active worker[^\n]*\n[^\n]*Waiting worker[^\n]*\n[^\n]*Agent Two/);
+        expect(frame).not.toContain("Finished worker");
+
+        const running = state.store.getState().hosts.h!.agents.run!;
+        state.store.actions.upsertAgent("h", { ...running, status: "idle" });
+        await t.renderOnce();
+        expect(t.captureCharFrame()).not.toContain("Active worker");
+        expect(t.captureCharFrame()).toContain("Waiting worker");
+      } finally {
+        t.renderer.destroy();
+      }
+    });
+  });
+
   test("keyboard j/k h/l move and fold; Enter opens a session in another workspace and focuses the composer; Space keeps the tree", async () => {
     await quiet(async () => {
       const state = appState();

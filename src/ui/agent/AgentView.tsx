@@ -134,25 +134,31 @@ export function AgentView({ hostId, workspaceId, agentId, width, height }: {
   const compacting = Boolean(compaction?.local || compactionEvent?.status === "loading");
   const compactionText = compactionEvent?.text.trim() ?? "";
   const showCompactionBlock = Boolean(compactionEvent && (compactionText || !compacting));
-  const visibleEntries = showCompactionBlock && compactionEvent?.id
-    ? timeline.entries.filter((e) => !(e.item.type === "compaction" && (e.item as { id?: string }).id === compactionEvent.id))
-    : timeline.entries;
-  const blocks = buildBlocks(visibleEntries, { running, expandAll, toggled: groupToggles });
-  let compactionIndex = blocks.length;
-  if (showCompactionBlock) {
-    if (compacting) {
-      compactionIndex = blocks.length;
+  const entries = timeline.entries;
+  const matchesCompaction = (e: TimelineEntry) =>
+    e.item.type === "compaction" && (e.item as { id?: string }).id === compactionEvent?.id;
+  let boundary = -1;
+  if (showCompactionBlock && compactionEvent) {
+    const marker = entries.findIndex(matchesCompaction);
+    const anchor = entries.findIndex((e) => e.key === compaction?.afterEntryKey);
+    const cursor = compaction?.afterCursor;
+    if (marker >= 0) {
+      boundary = marker;
+    } else if (anchor >= 0) {
+      boundary = anchor + 1;
+    } else if (cursor && cursor.epoch === timeline.epoch) {
+      // Reloaded pages can contain the same entries with new render keys.
+      const after = entries.findIndex((e) => e.seqStart !== undefined && e.seqStart > cursor.seq);
+      boundary = after >= 0 ? after : entries.length;
     } else if (compaction?.afterEntryKey === null) {
-      compactionIndex = 0;
-    } else if (compaction?.afterEntryKey) {
-      const idx = blocks.findIndex((b) =>
-        b.kind === "activity"
-          ? b.entries.some((e) => e.key === compaction.afterEntryKey)
-          : b.entry.key === compaction.afterEntryKey,
-      );
-      if (idx >= 0) compactionIndex = idx + 1;
+      boundary = 0;
     }
   }
+  const opts = { running, expandAll, toggled: groupToggles };
+  const before = buildBlocks(boundary < 0 ? entries : entries.slice(0, boundary), boundary < 0 ? opts : { ...opts, running: false });
+  const after = boundary < 0 ? [] : buildBlocks(entries.slice(boundary).filter((e) => !matchesCompaction(e)), opts);
+  const blocks = [...before, ...after];
+  const compactionIndex = boundary < 0 ? -1 : before.length;
   // Activity sits one level deeper than the answer: GUTTER + "│ " guide.
   const activityWidth = Math.max(10, innerWidth - GUTTER - 2);
   const lastAnswerKey = [...blocks].reverse().find((b) => b.kind === "answer")?.key;
@@ -223,7 +229,7 @@ export function AgentView({ hostId, workspaceId, agentId, width, height }: {
           <text fg={t.subtle}>{timeline.loadingOlder ? "Loading earlier messages…" : "Earlier messages · g at the top to load"}</text>
         </box>
       ) : null}
-      {blocks.length === 0 && !showCompactionBlock && !compacting ? (
+      {blocks.length === 0 && compactionIndex < 0 && !compacting ? (
         <box flexShrink={0} paddingLeft={GUTTER}>
           <text fg={t.subtle}>{"No messages yet"}</text>
         </box>
@@ -233,7 +239,7 @@ export function AgentView({ hostId, workspaceId, agentId, width, height }: {
         <box key={b.key} flexShrink={0} flexDirection="column">
           <box flexShrink={0} marginTop={i === 0 && !(showCompactionBlock && compactionIndex === 0) ? 0 : 1} flexDirection="column">
             {b.kind !== "activity" ? (
-              renderEntry(b.entry, innerWidth, running && b.key === lastAnswerKey && i === blocks.length - 1)
+              renderEntry(b.entry, innerWidth, running && b.key === lastAnswerKey && i === blocks.length - 1 && i >= compactionIndex)
             ) : (
               <box paddingLeft={GUTTER} flexShrink={0}>
                 <box border={["left"]} customBorderChars={GUIDE} borderColor={t.element} paddingLeft={1} flexDirection="column" flexShrink={0}>

@@ -16,6 +16,7 @@ export interface TimelineEntry {
   item: AgentTimelineItem;
   turnId?: string;
   timestamp?: string;
+  seqStart?: number;
 }
 
 export type TurnState = "idle" | "running";
@@ -73,7 +74,7 @@ export interface FetchedPage {
   endCursor?: TimelineCursor | null;
 }
 
-const toEntry = (e: FetchedEntry): TimelineEntry => ({ key: nextKey(), item: e.item, turnId: e.turnId, timestamp: e.timestamp });
+const toEntry = (e: FetchedEntry): TimelineEntry => ({ key: nextKey(), item: e.item, turnId: e.turnId, timestamp: e.timestamp, seqStart: e.seqStart });
 
 export function hydrateTimeline(prev: TimelineState, page: FetchedPage): TimelineState {
   let lastSeq = page.endCursor?.seq ?? -1;
@@ -140,7 +141,7 @@ export function applyStreamEvent(state: TimelineState, env: StreamEnvelope): Tim
   }
 
   const item = ev.item as AgentTimelineItem;
-  const entries = foldItem(state.entries, item, ev.turnId as string | undefined, env.timestamp);
+  const entries = foldItem(state.entries, item, ev.turnId as string | undefined, env.timestamp, env.seq);
   return {
     ...state,
     entries,
@@ -154,9 +155,10 @@ function foldItem(
   item: AgentTimelineItem,
   turnId: string | undefined,
   timestamp: string | undefined,
+  seqStart: number | undefined,
 ): TimelineEntry[] {
   const last = entries[entries.length - 1];
-  const push = () => [...entries, { key: nextKey(), item, turnId, timestamp }];
+  const push = () => [...entries, { key: nextKey(), item, turnId, timestamp, seqStart }];
   const replaceAt = (i: number, next: AgentTimelineItem) => {
     const copy = entries.slice();
     copy[i] = { ...copy[i]!, item: next };
