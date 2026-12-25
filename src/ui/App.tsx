@@ -20,7 +20,7 @@ import { ThemePickerModal } from "./modals/simple";
 import { ConfirmModal, HelpModal, InfoModal, ModeModal, ModelModal, PaletteModal, RenameModal, AgentsModal, ThinkingModal } from "./modals/simple";
 import { SidebarMenu } from "./sidebar/ContextMenu";
 import { Sidebar, sidebarWidth } from "./sidebar/Sidebar";
-import { pendingRequests } from "./agent/InlinePrompt";
+import { isInteractiveQuestionRequest, pendingRequests } from "./agent/InlinePrompt";
 import { StatusBar } from "./StatusBar";
 import { Toaster } from "./Toaster";
 import { useSelectedWorkspace } from "./workspace/use-workspace";
@@ -310,11 +310,7 @@ function useConfirmAction() {
   };
 }
 
-/** True for structured questions or ACP multi-option choosers (>= 2 allow actions). */
-export function isInteractiveQuestionRequest(request: { kind?: string; actions?: { behavior?: string }[] }): boolean {
-  if (request.kind === "question") return true;
-  return (request.actions?.filter((a) => a.behavior === "allow").length ?? 0) >= 2;
-}
+export { isInteractiveQuestionRequest };
 
 /** Auto-opens the floating modal for fresh active questions/choosers and toasts everything else. */
 function usePermissionToasts(activeAgentId: string | null) {

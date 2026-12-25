@@ -1,3 +1,6 @@
+import { applyStreamEvent } from "../../paseo/timeline";
+import { timelineKey } from "../../stores/session";
+import { isInteractiveQuestionRequest } from "../agent/InlinePrompt";
 import { visibleChildren } from "../../paseo/session-family";
 import { TextAttributes } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
@@ -13,7 +16,7 @@ import { wrapText } from "../explorer/pr-model";
 import { truncate } from "../text";
 import { Overlay, overlayInner } from "./Overlay";
 import { SelectList, type ListItem } from "./SelectList";
-import { parseQuestions } from "./question-model";
+import { formatQuestionTrace, parseQuestions } from "./question-model";
 import { QuestionForm } from "./QuestionForm";
 
 interface Pending {
@@ -42,10 +45,12 @@ export function PermissionsModal() {
   const childIds = new Set(visibleChildren(host, active).map((a) => a.id));
   const order = (id: string) => id === active ? 0 : childIds.has(id) ? 1 : 2;
   const requested = (p: Pending) => modal?.kind === "permissions" && modal.agentId === p.agentId && modal.requestId === p.request.id;
-  pending.sort((a, b) => Number(requested(b)) - Number(requested(a)) || order(a.agentId) - order(b.agentId));
+  pending.sort((a, b) => Number(requested(b)) - Number(requested(a)) || order(a.agentId) - order(b.agentId) ||
+    Number(isInteractiveQuestionRequest(b.request)) - Number(isInteractiveQuestionRequest(a.request)));
   const [index, setIndex] = useState(0);
   const [choiceCursor, setChoiceCursor] = useState(0);
   const choiceRef = useRef(0);
+  const responding = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cur = pending[Math.min(index, pending.length - 1)];
@@ -58,11 +63,18 @@ export function PermissionsModal() {
   const questions = cur?.request.kind === "question" ? parseQuestions(cur.request.input) : null;
 
   const respond = async (response: AgentPermissionResponse, label: string) => {
-    if (!cur || !hostId || busy) return;
+    if (!cur || !hostId || responding.current) return;
+    responding.current = true;
     setBusy(true);
     setError(null);
     try {
       await runtimes.get(hostId)!.respondToPermission(cur.agentId, cur.request.id, response);
+      if (questions && agents[cur.agentId]?.provider !== "router") {
+        store.actions.updateTimeline(timelineKey(hostId, cur.agentId), (timeline) => applyStreamEvent(timeline, {
+          timestamp: new Date().toISOString(),
+          event: { type: "timeline", item: { type: "user_message", text: formatQuestionTrace(questions, response) } },
+        }));
+      }
       ui.actions.toast(`${label}: ${cur.request.title || cur.request.name}`, response.behavior === "allow" ? "success" : "info");
       if (pending.length <= 1) ui.actions.closeModal();
     } catch (err) {
@@ -70,6 +82,7 @@ export function PermissionsModal() {
       setError(message);
       ui.actions.toast(message, "error");
     } finally {
+      responding.current = false;
       setBusy(false);
     }
   };

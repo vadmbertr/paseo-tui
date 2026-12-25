@@ -1,5 +1,6 @@
 import { useTerminalDimensions } from "@opentui/react";
 import { useActiveHost, useUi } from "../stores/context";
+import { isInteractiveQuestionRequest } from "./agent/InlinePrompt";
 import { tabsKey } from "../stores/ui";
 import { useTheme } from "../theme/theme";
 import { SpinnerSpan } from "./motion/Motion";
@@ -21,7 +22,7 @@ export function StatusBar() {
   const agents = host ? Object.values(host.agents).filter((a) => !a.archivedAt) : [];
   const running = agents.filter((a) => a.status === "running").length;
   const permissions = agents.reduce((n, a) => n + (a.pendingPermissions?.length ?? 0), 0);
-  const questions = agents.reduce((n, a) => n + ((a.pendingPermissions ?? []) as { kind?: string }[]).filter((p) => p.kind === "question").length, 0);
+  const questions = agents.reduce((n, a) => n + (a.pendingPermissions ?? []).filter(isInteractiveQuestionRequest).length, 0);
   if (focus === "composer" && !modal && !dock) return null;
 
   const c = host?.connection;
@@ -58,8 +59,8 @@ export function StatusBar() {
             <span fg={t.info}>{` ${running} running  `}</span>
           </>
         ) : null}
-        {questions > 0 ? <span fg={t.info}>{`? ${questions} asking · p  `}</span> : null}
-        {permissions - questions > 0 ? <span fg={t.warning}>{`⚠ ${permissions - questions} waiting · p  `}</span> : null}
+        {questions > 0 ? <span fg={t.info}>{`? ${questions} asking · ctrl+x p  `}</span> : null}
+        {permissions - questions > 0 ? <span fg={t.warning}>{`⚠ ${permissions - questions} waiting · ctrl+x p  `}</span> : null}
       </text>
       <text fg={t.subtle}>{width >= 70 ? hints : ""}</text>
     </box>

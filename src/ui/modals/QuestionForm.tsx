@@ -1,11 +1,6 @@
-/**
- * An agent's questions as one form: every question and its options are listed together, so you
- * can see the whole thing before answering. Picking an option on a single-choice question moves
- * the cursor to the next unanswered one by itself; "Other" opens a text field in place.
- */
 import { TextAttributes } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
 import { useTheme } from "../../theme/theme";
 import { truncate } from "../text";
@@ -13,8 +8,8 @@ import { wrapText } from "../explorer/pr-model";
 import { keepVisible } from "../explorer/window";
 import { Overlay } from "./Overlay";
 import {
-  allAnswered, buildRows, buildAnswers, dismissAnswersEmpty, dismissLabel, initialForm, isAnswered, reduceForm,
-  type FormEvent, type FormState, type Question, type Row,
+  allAnswered, buildRows, buildAnswers, dismissLabel, initialForm, isAnswered, reduceForm,
+  type FormEvent, type FormState, type Question,
 } from "./question-model";
 
 /** One line of the drawn form; `cursor` ties it back to a row of the model. */
@@ -37,9 +32,9 @@ export function QuestionForm({ questions, input, agentTitle, busy, error, onResp
 }) {
   const t = useTheme();
   const { width: termWidth, height: termHeight } = useTerminalDimensions();
-  const [form, setFormState] = useState(() => initialForm(questions));
-  const [start, setStart] = useState(0);
-  const rows = useMemo(() => buildRows(questions), [questions]);
+  const [form, setFormState] = useState(initialForm);
+  const [start, setStart] = useState({ step: 0, top: 0 });
+  const rows = buildRows(questions, form.step);
   // Keys can outrun a re-render; handlers read the latest state from here.
   const live = useRef<FormState>(form);
   live.current = form;
@@ -48,73 +43,77 @@ export function QuestionForm({ questions, input, agentTitle, busy, error, onResp
     onRespond({ behavior: "allow", updatedInput: { ...input, answers: buildAnswers(questions, state.selections, state.others) } } as AgentPermissionResponse, "Answered");
   };
   const dismiss = () => {
-    if (dismissAnswersEmpty(questions)) return respond(live.current);
     onRespond({ behavior: "deny", message: "Dismissed by user" }, "Dismissed");
   };
   const apply = (e: FormEvent) => {
-    const { state, submit } = reduceForm(questions, live.current, e, rows);
+    const { state, submit } = reduceForm(questions, live.current, e);
     live.current = state;
     setFormState(state);
     if (submit) void respond(state);
   };
 
-  const editingQuestion = form.editing === null ? null : questions[form.editing];
   useKeyboard((k) => {
     if (busy) return;
-    if (live.current.editing !== null) {
-      // The inline field owns typing; Esc puts it away without losing what you typed.
+    const enter = k.name === "return" || k.name === "enter";
+    const current = live.current;
+    if (current.editing) {
       if (k.name === "escape") return apply({ type: "stopEdit" });
-      if (k.name === "return") return apply({ type: "confirm" });
+      if (enter) return apply({ type: "confirm" });
       return;
     }
     if (k.name === "escape") return onCancel?.();
     if (k.name === "j" || k.name === "down") return apply({ type: "move", delta: 1 });
     if (k.name === "k" || k.name === "up") return apply({ type: "move", delta: -1 });
+    if (k.name === "h" || k.name === "left" || k.name === "backspace") return apply({ type: "back" });
+    if (k.name === "l" || k.name === "right") return apply({ type: "next" });
     if (k.name === "space") return apply({ type: "toggle" });
-    if (k.name === "return") return apply({ type: "confirm" });
+    if (enter || (k.name === "y" && current.step === questions.length && current.cursor === questions.length)) {
+      return apply({ type: "confirm" });
+    }
     if (k.name === "o") return apply({ type: "edit" });
     if (k.name === "d") return dismiss();
     if (/^[1-9]$/.test(k.name)) {
-      // Digits pick an option of the question the cursor is in.
-      const row = rows[form.cursor];
-      const q = row ? questions[row.q] : undefined;
-      const n = Number(k.name) - 1;
-      if (!q || n >= q.options.length) return;
-      const at = rows.findIndex((r) => r.q === row!.q && r.kind === "option" && r.option === n);
-      if (at >= 0) apply({ type: "pick", row: at });
+      const option = Number(k.name) - 1;
+      if (option < (questions[current.step]?.options.length ?? 0)) apply({ type: "pick", row: option });
     }
   });
 
-  const width = Math.min(88, termWidth - 4);
+  const width = Math.max(4, Math.min(88, termWidth - 4));
   const inner = width - 4;
   const gutter = 4;
 
-  // Draw order: every question with its options, then the submit line. Each item is one row tall.
+  const q = questions[form.step];
   const items: Item[] = [];
-  const push = (node: ReactNode) => items.push({ node, cursor: null });
-  questions.forEach((q, qi) => {
-    const done = isAnswered(q, qi, form.selections, form.others);
-    const active = rows[form.cursor]?.q === qi;
+  const push = (node: ReactNode, cursor: number | null = null) => items.push({ node, cursor });
+  const action = (index: number, label: string, color: string) => {
+    const on = form.cursor === index && !form.editing;
     push(
-      <text key={`h${qi}`} wrapMode="none">
-        <span fg={done ? t.success : active ? t.accent : t.subtle} attributes={TextAttributes.BOLD}>
-          {`${done ? "✔" : active ? "▸" : "·"} ${qi + 1}. ${truncate(q.header, inner - 6)}`}
-        </span>
-        {q.multiSelect ? <span fg={t.subtle}>{"  pick any"}</span> : null}
-      </text>,
+      <box height={1} flexShrink={0} backgroundColor={on ? t.element : undefined}>
+        <text wrapMode="none">
+          <span fg={on ? t.accent : t.subtle}>{on ? "▌ " : "  "}</span>
+          <span fg={color} attributes={TextAttributes.BOLD}>{truncate(label, inner - 2)}</span>
+        </text>
+      </box>,
+      index,
     );
-    for (const [i, line] of wrapText(q.question, inner - gutter).entries()) {
-      push(<text key={`q${qi}:${i}`} fg={t.text} wrapMode="none">{line}</text>);
-    }
-    push(<text key={`s${qi}`} fg={t.subtle}>{" "}</text>);
+  };
 
-    const chosen = form.selections[qi] ?? new Set<number>();
+  if (q) {
+    for (const line of wrapText(q.question, Math.max(1, inner - gutter))) {
+      push(<text fg={t.text} wrapMode="none">{line}</text>);
+    }
+    push(<text>{" "}</text>);
+    const qi = form.step;
+    const chosen = form.selections[qi];
     rows.forEach((r, index) => {
-      if (r.q !== qi) return;
+      if (r.kind === "next") {
+        action(index, qi + 1 === questions.length ? "Review answers →" : "Next →", t.accent);
+        return;
+      }
       const on = form.cursor === index && !form.editing;
       if (r.kind === "option") {
         const o = q.options[r.option]!;
-        const picked = chosen.has(r.option);
+        const picked = chosen?.has(r.option);
         items.push({
           cursor: index,
           node: (
@@ -131,8 +130,9 @@ export function QuestionForm({ questions, input, agentTitle, busy, error, onResp
         return;
       }
       // "Other": the answer is written right here, on this line, when it is open.
+      if (r.kind !== "other") return;
       const text = form.others[qi] ?? "";
-      const open = form.editing === qi;
+      const open = form.editing;
       const hasOptions = q.options.length > 0;
       if (open) {
         items.push({
@@ -163,53 +163,59 @@ export function QuestionForm({ questions, input, agentTitle, busy, error, onResp
               <span fg={on ? t.accent : t.subtle}>{on ? "▌" : " "}</span>
               <span fg={text.trim() ? t.success : t.subtle}>{" ✎ "}</span>
               <span fg={text.trim() ? t.text : on ? t.text : t.muted}>
-                {text.trim() ? truncate(text, inner - 8) : hasOptions ? "Something else…" : (q.placeholder ?? "Type your answer")}
+                {text.trim() ? truncate(text, inner - 8) : "Something else…"}
               </span>
-              {text.trim() && hasOptions ? <span fg={t.subtle}>{"  (replaces the choice)"}</span> : null}
+              {text.trim() && hasOptions && !q.multiSelect ? <span fg={t.subtle}>{"  (replaces the choice)"}</span> : null}
             </text>
           </box>
         ),
       });
     });
-    push(<text key={`g${qi}`} fg={t.subtle}>{" "}</text>);
-  });
-
-  const answered = allAnswered(questions, form.selections, form.others);
-  const submitIndex = rows.length - 1;
-  const onSubmit = form.cursor === submitIndex && form.editing === null;
-  items.push({
-    cursor: submitIndex,
-    node: (
-      <box key="submit" height={1} flexShrink={0} backgroundColor={onSubmit ? t.element : undefined}>
-        <text wrapMode="none">
-          <span fg={onSubmit ? t.accent : t.subtle}>{onSubmit ? "▌" : " "}</span>
-          <span fg={answered ? t.success : t.subtle} attributes={TextAttributes.BOLD}>{answered ? " Send answers" : " Send answers  (answer everything first)"}</span>
-        </text>
-      </box>
-    ),
-  });
+  } else {
+    const answers = buildAnswers(questions, form.selections, form.others);
+    questions.forEach((question, i) => {
+      action(i, `${i + 1}. ${question.header}`, t.text);
+      for (const line of wrapText(question.question, Math.max(1, inner - gutter))) {
+        push(<text fg={t.muted} wrapMode="none">{line}</text>);
+      }
+      const answered = isAnswered(question, i, form.selections, form.others);
+      const label = answered ? answers[question.header] || "(empty)" : "(unanswered)";
+      for (const line of wrapText(`→ ${label}`, Math.max(1, inner - gutter))) {
+        push(<text fg={answered ? t.success : t.warning} wrapMode="none">{line}</text>);
+      }
+      push(<text>{" "}</text>);
+    });
+    action(questions.length, "Confirm & send", allAnswered(questions, form.selections, form.others) ? t.success : t.warning);
+  }
 
   const cursorItem = Math.max(0, items.findIndex((i) => i.cursor === form.cursor));
-  // The dialog is as tall as the form needs, not the screen: a short question stays short.
-  const view = Math.min(items.length, Math.max(4, termHeight - 8));
-  const top = keepVisible(cursorItem, start, view, items.length);
-  if (top !== start) setStart(top);
-  const height = Math.min(termHeight - 2, Math.min(items.length, view) + 4); // header, content, footer, border
+  const overhead = 3 + (form.editing ? 2 : 0) + (error ? 1 : 0); // borders, subtitle, and extra input/error lines
+  const view = Math.min(items.length, Math.max(1, termHeight - 2 - overhead));
+  const top = keepVisible(cursorItem, start.step === form.step ? start.top : 0, view, items.length);
+  if (top !== start.top || start.step !== form.step) setStart({ step: form.step, top });
+  const height = view + overhead;
 
-  const hints = editingQuestion
+  const hints = form.editing
     ? ["⏎ done", "esc cancel"]
-    : ["↑↓ move", "1-9 pick", "␣ toggle", `d ${dismissLabel(questions).toLowerCase()}`, "esc later", ...(footerExtra ? [footerExtra.replace(/^ · /, "")] : [])];
+    : [
+      "↑↓ move",
+      ...(q ? ["1-9 pick", ...(q.multiSelect ? ["␣ toggle", "→ next"] : [])] : ["⏎ edit / send", "y send"]),
+      ...(form.step > 0 ? ["← back"] : []),
+      `d ${dismissLabel(questions).toLowerCase()}`,
+      "esc later",
+      ...(footerExtra ? [footerExtra.replace(/^ · /, "")] : []),
+    ];
   // Arrows and the space glyph take two cells in most terminal fonts, so count them that way.
   const cells = (text: string) => [...text].reduce((n, ch) => n + (ch.codePointAt(0)! > 0x2000 ? 2 : 1), 0);
   let footer = hints.join(" · ");
   for (let n = hints.length; cells(footer) > width - 14 && n > 1; n--) footer = hints.slice(0, n - 1).join(" · ");
 
+  const title = q
+    ? `Question${questions.length > 1 ? ` ${form.step + 1}/${questions.length}` : ""} · ${q.header}`
+    : "Review & Confirm";
   return (
-    <Overlay title="Question" width={88} height={height} footer={busy ? "sending…" : footer}>
-      <text fg={t.subtle} wrapMode="none">
-        {truncate(`from ${agentTitle}`, Math.max(10, inner - 22))}
-        <span fg={t.subtle}>{`  ${questions.filter((x, i) => isAnswered(x, i, form.selections, form.others)).length}/${questions.length} answered`}</span>
-      </text>
+    <Overlay title={truncate(title, inner)} width={88} height={height} footer={busy ? "sending…" : footer}>
+      <text fg={t.subtle} wrapMode="none">{truncate(`from ${agentTitle}`, inner)}</text>
       {items.slice(top, top + view).map((item, i) => (
         <box key={top + i} flexShrink={0}>{item.node}</box>
       ))}
@@ -217,5 +223,3 @@ export function QuestionForm({ questions, input, agentTitle, busy, error, onResp
     </Overlay>
   );
 }
-
-export type { Row };

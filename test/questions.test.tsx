@@ -4,7 +4,7 @@ import { testRender } from "@opentui/react/test-utils";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
 import { DEFAULT_SETTINGS } from "../src/config/settings";
 import { AppContext } from "../src/stores/context";
-import { createSessionStore } from "../src/stores/session";
+import { createSessionStore, timelineKey } from "../src/stores/session";
 import { createSettingsStore } from "../src/stores/settings";
 import { createUiStore } from "../src/stores/ui";
 import { AppRoot, createAppState } from "../src/app-root";
@@ -14,8 +14,8 @@ import { PermissionsModal } from "../src/ui/modals/PermissionsModal";
 import { WorkspacePane } from "../src/ui/workspace/WorkspacePane";
 import { QuestionForm } from "../src/ui/modals/QuestionForm";
 import {
-  allAnswered, buildAnswers, buildRows, dismissAnswersEmpty, initialForm, isAnswered, parseQuestions, reduceForm,
-  type FormEvent, type Question,
+  allAnswered, buildAnswers, formatQuestionTrace, isAnswered, parseQuestions,
+  type Question,
 } from "../src/ui/modals/question-model";
 
 const input = {
@@ -25,13 +25,6 @@ const input = {
   ],
 };
 const qs = parseQuestions(input)!;
-const run = (events: FormEvent[], questions: Question[] = qs) =>
-  events.reduce(
-    (acc, e) => ({ ...reduceForm(questions, acc.state, e), submitted: acc.submitted }),
-    { state: initialForm(questions), submit: false, submitted: false } as { state: ReturnType<typeof initialForm>; submit: boolean; submitted: boolean },
-  );
-const row = (state: ReturnType<typeof initialForm>, questions: Question[] = qs) => buildRows(questions)[state.cursor]!;
-
 describe("question model", () => {
   test("parses Desktop's form shape and refuses malformed input", () => {
     expect(qs).toHaveLength(2);
@@ -57,66 +50,13 @@ describe("question model", () => {
     expect(allAnswered(qs, sel, {})).toBe(true);
     const free = parseQuestions({ questions: [{ question: "Notes?", header: "Notes", options: [], allowEmpty: true }] })!;
     expect(buildAnswers(free, {}, {})).toEqual({ Notes: "" });
-    expect(dismissAnswersEmpty(free)).toBe(true);
-    expect(dismissAnswersEmpty(qs)).toBe(false);
   });
 
-  test("every question and its options are one flat list, ending with submit", () => {
-    expect(buildRows(qs).map((r) => `${r.q}:${r.kind}${r.kind === "option" ? r.option : ""}`)).toEqual([
-      "0:option0", "0:option1", // Database
-      "1:option0", "1:option1", "1:option2", "1:other", // Features (allows "other")
-      "-1:submit",
-    ]);
-    const single = parseQuestions({ questions: [{ question: "q", header: "Only", options: [{ label: "A" }] }] })!;
-    expect(buildRows(single).map((r) => r.kind)).toEqual(["option", "submit"]); // no "other" row unless allowed
-    const textOnly = parseQuestions({ questions: [{ question: "q", header: "Name", options: [] }] })!;
-    expect(buildRows(textOnly).map((r) => r.kind)).toEqual(["other", "submit"]); // a text question is just its field
-    expect(initialForm(qs).cursor).toBe(0);
-  });
-
-  test("picking a single-choice option moves the cursor to the next unanswered question", () => {
-    const r = run([{ type: "pick", row: 1 }]); // SQLite
-    expect([...r.state.selections[0]!]).toEqual([1]);
-    expect(row(r.state).q).toBe(1); // straight to Features, cursor on its first option
-    expect(row(r.state).kind).toBe("option");
-    // A multi-choice pick only toggles and stays put.
-    const m = run([{ type: "pick", row: 1 }, { type: "pick", row: 2 }, { type: "pick", row: 3 }]);
-    expect([...m.state.selections[1]!]).toEqual([0, 1]);
-    expect(row(m.state).q).toBe(1);
-  });
-
-  test("'Other' opens in place; typing answers it and Enter carries on to the submit row", () => {
-    const editing = run([{ type: "pick", row: 1 }, { type: "pick", row: 5 }]); // Features → "Something else…"
-    expect(editing.state.editing).toBe(1);
-    expect(editing.state.cursor).toBe(5);
-    const typed = run([{ type: "pick", row: 1 }, { type: "pick", row: 5 }, { type: "typed", text: "Metrics" }, { type: "confirm" }]);
-    expect(typed.state.editing).toBeNull();
-    expect(typed.state.others[1]).toBe("Metrics");
-    expect(row(typed.state).kind).toBe("submit");
-    expect(typed.submit).toBe(false); // Enter closed the field, it did not send yet
-    const sent = run([{ type: "pick", row: 1 }, { type: "pick", row: 5 }, { type: "typed", text: "Metrics" }, { type: "confirm" }, { type: "confirm" }]);
-    expect(sent.submit).toBe(true);
-  });
-
-  test("the submit row refuses an incomplete form and jumps to what is missing", () => {
-    const rows = buildRows(qs);
-    const atSubmit = { ...initialForm(qs), cursor: rows.length - 1 };
-    const r = reduceForm(qs, atSubmit, { type: "confirm" }, rows);
-    expect(r.submit).toBe(false);
-    expect(r.state.cursor).toBe(0); // back to the first unanswered control
-    const done = reduceForm(qs, { ...atSubmit, selections: { 0: new Set([0]), 1: new Set([2]) } }, { type: "confirm" }, rows);
-    expect(done.submit).toBe(true);
-  });
-
-  test("a text-only question starts on its own field", () => {
-    const free = parseQuestions({ questions: [{ question: "Name?", header: "Name", options: [] }] })!;
-    const empty = run([{ type: "confirm" }], free); // Enter opens the field
-    expect(empty.state.editing).toBe(0);
-    const blank = run([{ type: "typed", text: "   " }, { type: "confirm" }], free);
-    expect(blank.submit).toBe(false);
-    const answered = run([{ type: "confirm" }, { type: "typed", text: "Ada" }, { type: "confirm" }, { type: "confirm" }], free);
-    expect(answered.state.editing).toBeNull();
-    expect(answered.submit).toBe(true);
+  test("formats single, multi, and dismissed traces", () => {
+    const response = { behavior: "allow", updatedInput: { answers: { Database: "SQLite", Features: "Auth, Search" } } } as const;
+    expect(formatQuestionTrace(qs.slice(0, 1), response)).toBe("Q: Which database should we use?\nA: SQLite");
+    expect(formatQuestionTrace(qs, response)).toBe("Q: Which database should we use?\nA: SQLite\n\nQ: Which features do you want?\nA: Auth, Search");
+    expect(formatQuestionTrace(qs, { behavior: "deny" })).toBe("Q: Which database should we use?\nA: (Dismissed)\n\nQ: Which features do you want?\nA: (Dismissed)");
   });
 });
 
@@ -144,33 +84,98 @@ describe("question form", () => {
     };
   }
 
-  test("every question is on screen at once, before answering anything", async () => {
+  test("shows one question per step and lets the user edit an answer from review", async () => {
     const m = mount();
-    const { t, done } = await m.render();
+    const { t, settle, done } = await m.render();
     try {
-      const frame = t.captureCharFrame();
-      for (const s of [
-        "from Backend agent", "0/2 answered",
-        "1. Database", "Which database should we use?", "1. Postgres", "Relational", "2. SQLite", "Embedded",
-        "2. Features", "Which features do you want?", "1. Auth", "2. Billing", "3. Search", "Something else…",
-        "Send answers",
-      ]) expect(frame).toContain(s);
+      expect(t.captureCharFrame()).toContain("Question 1/2 · Database");
+      expect(t.captureCharFrame()).toContain("from Backend agent");
+      expect(t.captureCharFrame()).toContain("Which database should we use?");
+      expect(t.captureCharFrame()).not.toContain("Which features do you want?");
+      t.mockInput.pressKey("2");
+      await settle();
+      expect(t.captureCharFrame()).toContain("Question 2/2 · Features");
+      expect(t.captureCharFrame()).not.toContain("Which database should we use?");
+      t.mockInput.pressKey("1");
+      t.mockInput.pressKey("3");
+      await settle();
+      expect(t.captureCharFrame()).toContain("Review answers →");
+      expect(t.captureCharFrame()).not.toContain("Review & Confirm");
+      t.mockInput.pressArrow("right");
+      await settle();
+      const review = t.captureCharFrame();
+      for (const str of ["Review & Confirm", "1. Database", "Which database should we use?", "→ SQLite", "2. Features", "Which features do you want?", "→ Auth, Search", "▌ Confirm & send"]) {
+        expect(review).toContain(str);
+      }
+      expect(m.responses).toEqual([]);
+
+      t.mockInput.pressArrow("up");
+      t.mockInput.pressArrow("up");
+      t.mockInput.pressEnter();
+      await settle();
+      expect(t.captureCharFrame()).toContain("Question 1/2 · Database");
+      t.mockInput.pressEnter(); // change SQLite to Postgres
+      t.mockInput.pressKey("l");
+      await settle();
+      expect(t.captureCharFrame()).toContain("→ Postgres");
+      expect(m.responses).toEqual([]);
+      t.mockInput.pressKey("y");
+      await settle();
+      expect(m.responses).toEqual([
+        { label: "Answered", response: { behavior: "allow", updatedInput: { ...input, answers: { Database: "Postgres", Features: "Auth, Search" } } } },
+      ]);
     } finally {
       done();
     }
   });
 
-  test("answering the first question moves the caret to the second by itself", async () => {
+  test("review highlights missing answers and jumps to the first missing question on confirm", async () => {
     const m = mount();
     const { t, settle, done } = await m.render();
     try {
-      t.mockInput.pressKey("2"); // SQLite
+      t.mockInput.pressKey("1");
+      t.mockInput.pressArrow("right");
       await settle();
-      const lines = t.captureCharFrame().split("\n");
-      const marked = lines.find((l) => l.includes("▌"));
-      expect(marked).toContain("1. Auth"); // the caret is on the next question, not still on Database
-      expect(lines.some((l) => l.includes("✔ 1. Database"))).toBe(true);
-      expect(t.captureCharFrame()).toContain("1/2 answered");
+      expect(t.captureCharFrame()).toContain("▌ 2. Features");
+      expect(t.captureCharFrame()).toContain("→ (unanswered)");
+      t.mockInput.pressArrow("down");
+      t.mockInput.pressKey("y");
+      await settle();
+      expect(m.responses).toEqual([]);
+      expect(t.captureCharFrame()).toContain("Question 2/2 · Features");
+      t.mockInput.pressKey(" ");
+      for (let i = 0; i < 4; i++) t.mockInput.pressArrow("down");
+      t.mockInput.pressEnter();
+      await settle();
+      expect(t.captureCharFrame()).toContain("→ Auth");
+      t.mockInput.pressBackspace();
+      await settle();
+      expect(t.captureCharFrame()).toContain("Question 2/2 · Features");
+    } finally {
+      done();
+    }
+  });
+
+  test("a single text question requires review and keeps editing when the answer is blank", async () => {
+    const question = { ...qs[0]!, options: [] };
+    const m = mount({ questions: [question] });
+    const { t, settle, done } = await m.render();
+    try {
+      expect(t.captureCharFrame()).toContain("Question · Database");
+      t.mockInput.pressEnter();
+      await settle();
+      t.mockInput.pressEnter();
+      await settle();
+      expect(t.captureCharFrame()).toContain("Type your answer");
+      await t.mockInput.typeText("DuckDB");
+      t.mockInput.pressEnter();
+      await settle();
+      expect(t.captureCharFrame()).toContain("Review & Confirm");
+      expect(t.captureCharFrame()).toContain("→ DuckDB");
+      expect(m.responses).toEqual([]);
+      t.mockInput.pressEnter();
+      await settle();
+      expect(m.responses[0]?.response).toMatchObject({ updatedInput: { answers: { Database: "DuckDB" } } });
     } finally {
       done();
     }
@@ -182,13 +187,10 @@ describe("question form", () => {
     try {
       t.mockInput.pressKey("1"); // Postgres
       await settle();
-      for (let i = 0; i < 3; i++) { t.mockInput.pressKey("j"); } // Features 1, 2, then "Something else…"
+      t.mockInput.pressKey("o");
       await settle();
-      t.mockInput.pressEnter();
-      await settle();
-      const frame = t.captureCharFrame(); // the field is drawn in place, same popup
-      expect(frame).toContain("Question");
-      expect(frame).toContain("1. Database"); // the other question is still there while typing
+      expect(t.captureCharFrame()).toContain("Question 2/2 · Features");
+      expect(t.captureCharFrame()).not.toContain("Database");
       for (const ch of "Metrics") t.mockInput.pressKey(ch);
       await settle();
       expect(t.captureCharFrame()).toContain("Metrics");
@@ -219,11 +221,11 @@ describe("question form", () => {
 
 describe("question in the permissions modal and the inline prompt", () => {
   const request = { id: "r1", provider: "claude", name: "AskUserQuestion", kind: "question", title: "Questions", input };
-  function seed(req: Record<string, unknown>) {
+  function seed(req: Record<string, unknown>, provider = "claude") {
     const store = createSessionStore();
     store.actions.addHost({ id: "h", label: "h", url: "ws://x/ws" });
     store.actions.setActiveHost("h");
-    store.actions.setAgents("h", [{ id: "a", workspaceId: "w", status: "running", cwd: "/r", updatedAt: new Date().toISOString(), title: "Backend agent", provider: "claude", model: "m", pendingPermissions: [req] } as never]);
+    store.actions.setAgents("h", [{ id: "a", workspaceId: "w", status: "running", cwd: "/r", updatedAt: new Date().toISOString(), title: "Backend agent", provider, model: "m", pendingPermissions: [req] } as never]);
     const ui = createUiStore();
     ui.actions.openModal({ kind: "permissions" });
     const sent: { agentId: string; requestId: string; response: unknown }[] = [];
@@ -239,34 +241,40 @@ describe("question in the permissions modal and the inline prompt", () => {
     return { t, settle: async () => { await Bun.sleep(25); await t.renderOnce(); }, done: () => { t.renderer.destroy(); console.error = origError; } };
   }
 
-  test("answering goes to the daemon for that agent and request, then the dialog closes", async () => {
-    const h = seed(request);
-    const { t, settle, done } = await mount(h, <PermissionsModal />);
-    try {
-      expect(t.captureCharFrame()).toContain("Which database should we use?");
-      t.mockInput.pressKey("1"); // Postgres, moves on to the next question
-      await settle();
-      t.mockInput.pressKey("2"); // Billing
-      await settle();
-      for (let i = 0; i < 3; i++) { t.mockInput.pressKey("j"); } // past the last option and "Something else…" to the submit row
-      await settle();
-      t.mockInput.pressEnter();
-      await settle();
-      expect(h.sent).toEqual([{ agentId: "a", requestId: "r1", response: { behavior: "allow", updatedInput: { ...input, answers: { Database: "Postgres", Features: "Billing" } } } }]);
-      expect(h.ui.getState().modal).toBeNull();
-    } finally {
-      done();
-    }
-  });
+  for (const provider of ["claude", "router"]) {
+    test(`sends a confirmed answer for ${provider} and adds a local trace only for direct sessions`, async () => {
+      const h = seed(request, provider);
+      const { t, settle, done } = await mount(h, <PermissionsModal />);
+      try {
+        t.mockInput.pressKey("1");
+        t.mockInput.pressKey("2");
+        t.mockInput.pressArrow("right");
+        await settle();
+        expect(h.sent).toEqual([]);
+        expect(t.captureCharFrame()).toContain("Review & Confirm");
+        t.mockInput.pressEnter();
+        await settle();
+        const response = { behavior: "allow", updatedInput: { ...input, answers: { Database: "Postgres", Features: "Billing" } } } as const;
+        expect(h.sent).toEqual([{ agentId: "a", requestId: "r1", response }]);
+        expect(h.ui.getState().modal).toBeNull();
+        const entries = h.store.getState().timelines[timelineKey("h", "a")]?.entries ?? [];
+        expect(entries.map((entry) => entry.item)).toEqual(provider === "router" ? [] : [
+          { type: "user_message", text: formatQuestionTrace(qs, response) },
+        ]);
+      } finally {
+        done();
+      }
+    });
+  }
 
-  test("routes a mirrored question inline and specialist free text through the modal", async () => {
+  test("retries a mirrored question after a failed acknowledgment, then handles specialist free text", async () => {
     const frontInput = { questions: [input.questions[0]!] };
     const h = seed({ ...request, input: frontInput });
-    h.ui.actions.closeModal();
+    h.ui.actions.openModal({ kind: "permissions", agentId: "a", requestId: "r1" });
     const front = { ...h.store.getState().hosts.h!.agents.a!, provider: "router" };
     const backing = { ...front, id: "backing", title: "Backing", labels: {
       "paseo.parent-agent-id": "a", "paseo.router-front-agent-id": "a", "paseo.router-role": "orchestrator",
-    } };
+    }, pendingPermissions: [] };
     const workerInput = { questions: [{ header: "Detail", question: "Describe the specialist change", options: [], allowOther: true }] };
     const worker = { ...front, id: "worker", title: "Specialist", labels: { "paseo.parent-agent-id": "backing" },
       pendingPermissions: [{ ...request, id: "r2", input: workerInput }] };
@@ -282,7 +290,7 @@ describe("question in the permissions modal and the inline prompt", () => {
       },
     } } });
     h.runtimes = { get: () => runtime } as never;
-    const { t, settle, done } = await mount(h, <InlinePrompt agentId="a" width={100} />);
+    const { t, settle, done } = await mount(h, <PermissionsModal />);
     try {
       t.mockInput.pressEnter();
       await settle();
@@ -291,6 +299,8 @@ describe("question in the permissions modal and the inline prompt", () => {
       expect(h.sent[0]).toMatchObject({ agentId: "a", requestId: "r1" });
       expect(t.captureCharFrame()).toContain("Missing acknowledgment");
       expect(pendingRequests(h.store.getState().hosts.h, "a").map((r) => r.agentId)).toEqual(["a", "worker"]);
+      expect(h.store.getState().timelines[timelineKey("h", "a")]).toBeUndefined();
+      expect(t.captureCharFrame()).toContain("Review & Confirm");
       reject = false;
       t.mockInput.pressEnter();
       await settle();
@@ -298,23 +308,15 @@ describe("question in the permissions modal and the inline prompt", () => {
       expect(t.captureCharFrame()).toContain("Describe the specialist change");
       t.mockInput.pressEnter();
       await settle();
-      expect(h.ui.getState().modal).toEqual({ kind: "permissions", agentId: "worker", requestId: "r2" });
-    } finally {
-      done();
-    }
-    const modal = await mount(h, <PermissionsModal />);
-    try {
-      expect(modal.t.captureCharFrame()).toContain("Describe the specialist change");
-      modal.t.mockInput.pressEnter();
-      await modal.settle();
-      await modal.t.mockInput.typeText("Metrics");
-      modal.t.mockInput.pressEnter();
-      await modal.settle();
-      modal.t.mockInput.pressEnter();
-      await modal.settle();
+      await t.mockInput.typeText("Metrics");
+      t.mockInput.pressEnter();
+      await settle();
+      expect(t.captureCharFrame()).toContain("→ Metrics");
+      t.mockInput.pressEnter();
+      await settle();
       expect(h.sent[2]).toEqual({ agentId: "worker", requestId: "r2", response: { behavior: "allow", updatedInput: { ...workerInput, answers: { Detail: "Metrics" } } } });
     } finally {
-      modal.done();
+      done();
     }
   });
 
@@ -331,7 +333,7 @@ describe("question in the permissions modal and the inline prompt", () => {
     }
   });
 
-  test("an open conversation answers the waiting question inline, in the prompt slot", async () => {
+  test("the workspace leaves the composer visible for pending questions", async () => {
     const h = seed(request);
     h.ui.actions.closeModal();
     h.store.actions.setWorkspaces("h", [{ id: "w", projectId: "p", title: "W", workspaceDirectory: "/r", status: "idle" } as never]);
@@ -340,15 +342,21 @@ describe("question in the permissions modal and the inline prompt", () => {
     h.ui.actions.setFocus("main");
     const runtimes = { get: () => ({ openTimeline: () => () => {}, loadOlder: async () => {} }) } as never;
     h.runtimes = runtimes;
-    const { t, done } = await mount(h, <box width={100} height={26}><WorkspacePane width={100} height={26} /></box>);
+    const { t, settle, done } = await mount(h, <box width={100} height={26}><WorkspacePane width={100} height={26} /></box>);
     try {
       for (let i = 0; i < 3; i++) { await Bun.sleep(20); await t.renderOnce(); }
       const frame = t.captureCharFrame();
       expect(frame).toContain("Backend");
-      expect(frame).toContain("Which");
-      // The inline prompt replaces the composer while it is up.
-      expect(frame).not.toContain("send to steer it");
-      expect(frame).toContain("↑↓ select");
+      expect(frame).not.toContain("Which database");
+      expect(frame).toContain("Ask anything…");
+      expect(frame).not.toContain("↑↓ select");
+
+      const agent = h.store.getState().hosts.h!.agents.a!;
+      h.store.actions.upsertAgent("h", { ...agent, pendingPermissions: [request, { id: "p1", kind: "tool", name: "Bash", title: "Run build" }] } as never);
+      await settle();
+      expect(t.captureCharFrame()).toContain("Run build");
+      expect(t.captureCharFrame()).toContain("↑↓ select");
+      expect(t.captureCharFrame()).not.toContain("Which database");
     } finally {
       done();
     }
@@ -366,31 +374,26 @@ describe("question in the permissions modal and the inline prompt", () => {
     expect(list[1]!.request.title).toBe("Run rm -rf build");
   });
 
-  test("the inline prompt shows a question as options and a permission as actions", async () => {
+  test("inline renders only the tool permission when it coexists with a question and chooser", async () => {
     const h = seed(request);
     h.ui.actions.closeModal();
-    const agent = h.store.getState().hosts.h!.agents.a;
-    const q = <AppContext.Provider value={{ store: h.store, ui: h.ui, runtimes: h.runtimes, settings: h.settings } as never}><box width={100} height={12}><InlinePrompt agentId="a" width={100} /></box></AppContext.Provider>;
-    const origError = console.error;
-    console.error = () => {};
-    const t1 = await testRender(q, { width: 100, height: 12 });
-    await t1.renderOnce();
+    const agent = h.store.getState().hosts.h!.agents.a!;
+    const allow = { id: "allow", label: "Allow once", behavior: "allow" };
+    const chooser = { id: "r2", kind: "tool", name: "Choose", title: "Deployment strategy", actions: [allow, { ...allow, id: "second" }] };
+    const permission = { id: "r3", kind: "tool", name: "Bash", title: "Run build", actions: [allow, { id: "deny", label: "Deny", behavior: "deny" }] };
+    h.store.actions.upsertAgent("h", { ...agent, pendingPermissions: [request, chooser, permission] } as never);
+    const { t, settle, done } = await mount(h, <InlinePrompt agentId="a" width={100} />);
     try {
-      expect(t1.captureCharFrame()).toContain("from Backend agent");
-      expect(t1.captureCharFrame()).toContain("Which database should we use?");
-      expect(t1.captureCharFrame()).toContain("Postgres");
+      const frame = t.captureCharFrame();
+      expect(frame).not.toContain("Which database");
+      expect(frame).not.toContain("Deployment strategy");
+      expect(frame).toContain("Run build");
+      expect(frame).toContain("Allow once");
+      t.mockInput.pressEnter();
+      await settle();
+      expect(h.sent[0]).toMatchObject({ requestId: "r3", response: { behavior: "allow", selectedActionId: "allow" } });
     } finally {
-      t1.renderer.destroy();
-    }
-    h.store.actions.upsertAgent("h", { ...agent, pendingPermissions: [{ id: "r3", kind: "tool", name: "Bash", title: "Run rm -rf build", actions: [{ id: "allow", label: "Allow once", behavior: "allow" }, { id: "deny", label: "Deny", behavior: "deny" }] }] as never });
-    const t2 = await testRender(<AppContext.Provider value={{ store: h.store, ui: h.ui, runtimes: h.runtimes, settings: h.settings } as never}><box width={100} height={12}><InlinePrompt agentId="a" width={100} /></box></AppContext.Provider>, { width: 100, height: 12 });
-    await t2.renderOnce();
-    try {
-      expect(t2.captureCharFrame()).toContain("Run rm -rf build");
-      expect(t2.captureCharFrame()).toContain("Allow once");
-    } finally {
-      t2.renderer.destroy();
-      console.error = origError;
+      done();
     }
   });
 
@@ -524,6 +527,14 @@ describe("question in the permissions modal and the inline prompt", () => {
       state.store.actions.upsertAgent("h", { ...(a1 as object), updatedAt: "2026-03-01T00:00:05Z", pendingPermissions: [request] } as never);
       await settle();
       expect(state.ui.getState().modal).toBeNull();
+
+      t.mockInput.pressKey("x", { ctrl: true });
+      t.mockInput.pressKey("p");
+      await settle();
+      expect(state.ui.getState().modal).toEqual({ kind: "permissions" });
+      expect(t.captureCharFrame()).toContain("Which database should we use?");
+      t.mockInput.pressEscape();
+      await settle();
 
       // A fresh question on a non-active session keeps modal closed and shows a toast.
       state.store.actions.upsertAgent("h", { ...(a2 as object), pendingPermissions: [{ ...request, id: "r2" }] } as never);

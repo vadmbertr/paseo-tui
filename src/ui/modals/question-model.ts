@@ -5,6 +5,8 @@
  * the same way.
  */
 
+import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
+
 export interface QuestionOption {
   label: string;
   description?: string;
@@ -79,7 +81,7 @@ export function buildAnswers(qs: Question[], selections: Selections, others: Oth
         answers[q.header] = q.multiSelect ? [...labels, other].join(", ") : other;
         return;
       }
-      if (q.allowEmpty && q.options.length === 0) {
+      if (q.allowEmpty && labels.length === 0) {
         answers[q.header] = "";
         return;
       }
@@ -89,134 +91,100 @@ export function buildAnswers(qs: Question[], selections: Selections, others: Oth
   return answers;
 }
 
-/** Dismissing a text-only optional form still answers it (with nothing) instead of denying. */
-export const dismissAnswersEmpty = (qs: Question[]) => qs.length > 0 && qs.every((q) => q.allowEmpty && q.options.length === 0);
+export function formatQuestionTrace(questions: Question[], response: AgentPermissionResponse): string {
+  const answers = response.behavior === "allow" ? response.updatedInput?.answers : undefined;
+  return questions.map((q) => {
+    const answer = answers && typeof answers === "object" ? (answers as Record<string, unknown>)[q.header] : undefined;
+    const label = response.behavior === "deny" ? "(Dismissed)" : typeof answer === "string" ? answer : "(unanswered)";
+    return `Q: ${q.question}\nA: ${label}`;
+  }).join("\n\n");
+}
 
 export const dismissLabel = (qs: Question[], fallback = "Dismiss") => qs.find((q) => q.dismissLabel)?.dismissLabel ?? fallback;
 
-/** The rows the option list shows: every option, then "Other…" when free text is allowed. */
-export const rowCount = (q: Question) => q.options.length + (q.allowOther && q.options.length > 0 ? 1 : 0);
+type Row =
+  | { kind: "option"; option: number }
+  | { kind: "review"; question: number }
+  | { kind: "other" | "next" | "submit" };
 
-/** One control in the flat list the form draws: every option of every question, in order. */
-export interface Row {
-  /** Question index, or -1 for the submit row. */
-  q: number;
-  kind: "option" | "other" | "submit";
-  /** Option index for `kind: "option"`. */
-  option: number;
-}
-
-/**
- * Every question at once: its options, an "Other" row when free text is allowed (or the only row
- * when there are no options), then a submit row at the end.
- */
-export function buildRows(qs: Question[]): Row[] {
-  const rows: Row[] = [];
-  qs.forEach((q, qi) => {
-    q.options.forEach((_, option) => rows.push({ q: qi, kind: "option", option }));
-    if (q.allowOther || q.options.length === 0) rows.push({ q: qi, kind: "other", option: -1 });
-  });
-  rows.push({ q: -1, kind: "submit", option: -1 });
+export function buildRows(qs: Question[], step: number): Row[] {
+  const question = qs[step];
+  if (!question) return [...qs.map((_, question): Row => ({ kind: "review", question })), { kind: "submit" }];
+  const rows = question.options.map((_, option): Row => ({ kind: "option", option }));
+  if (showsTextInput(question)) rows.push({ kind: "other" });
+  if (question.multiSelect) rows.push({ kind: "next" });
   return rows;
 }
 
-/** The form's interaction state. `cursor` indexes `buildRows(qs)`. */
 export interface FormState {
+  step: number;
   cursor: number;
   selections: Selections;
   others: OtherTexts;
-  /** Question whose free-text answer is being typed (its input is open in the form). */
-  editing: number | null;
+  editing: boolean;
 }
 
 export type FormEvent =
   | { type: "move"; delta: number }
   | { type: "pick"; row?: number }
-  | { type: "toggle" }
-  | { type: "confirm" }
-  | { type: "typed"; text: string }
-  | { type: "edit" }
-  | { type: "stopEdit" };
+  | { type: "toggle" | "confirm" | "back" | "next" | "edit" | "stopEdit" }
+  | { type: "typed"; text: string };
 
-export const initialForm = (qs: Question[]): FormState => {
-  const rows = buildRows(qs);
-  const firstOpen = rows.findIndex((r) => r.kind !== "submit" && !isAnswered(qs[r.q]!, r.q, {}, {}));
-  return { cursor: Math.max(0, firstOpen), selections: {}, others: {}, editing: null };
-};
+export const initialForm = (): FormState => ({ step: 0, cursor: 0, selections: {}, others: {}, editing: false });
 
-/** First row of the next question that still needs an answer, else the submit row. */
-export function nextRow(qs: Question[], rows: Row[], from: number, s: FormState): number {
-  for (let i = from; i < rows.length; i++) {
-    const r = rows[i]!;
-    if (r.q < 0) return rows.length - 1;
-    if (!isAnswered(qs[r.q]!, r.q, s.selections, s.others)) return i;
-  }
-  return rows.length - 1;
+const firstUnanswered = (qs: Question[], s: FormState) =>
+  qs.findIndex((q, i) => !isAnswered(q, i, s.selections, s.others));
+
+function goTo(qs: Question[], s: FormState, step: number): FormState {
+  const missing = step === qs.length ? firstUnanswered(qs, s) : 0;
+  return { ...s, step, cursor: missing < 0 ? qs.length : missing, editing: false };
 }
 
-const firstRowOfQuestion = (rows: Row[], q: number) => Math.max(0, rows.findIndex((r) => r.q === q));
-
-function choose(qs: Question[], s: FormState, rows: Row[], row: Row, advance: boolean): FormState {
-  const q = qs[row.q]!;
-  if (row.kind === "other") return { ...s, editing: row.q };
-  if (row.kind === "submit") return s;
-  const current = new Set(s.selections[row.q] ?? []);
-  if (q.multiSelect) {
-    if (!current.delete(row.option)) current.add(row.option);
-    return { ...s, selections: { ...s.selections, [row.q]: current } };
-  }
-  // Single-select: a pick and a typed answer replace each other.
-  const { [row.q]: _drop, ...others } = s.others;
-  const next: FormState = { ...s, selections: { ...s.selections, [row.q]: new Set([row.option]) }, others };
-  return advance ? { ...next, cursor: nextRow(qs, rows, firstRowOfQuestion(rows, row.q) + 1, next), editing: null } : next;
-}
-
-export function reduceForm(qs: Question[], s: FormState, e: FormEvent, rows: Row[] = buildRows(qs)): { state: FormState; submit: boolean } {
+export function reduceForm(qs: Question[], s: FormState, e: FormEvent): { state: FormState; submit: boolean } {
   const done = (state: FormState) => ({ state, submit: false });
-  const row = rows[s.cursor];
-  switch (e.type) {
-    case "move": return done({ ...s, cursor: Math.max(0, Math.min(rows.length - 1, s.cursor + e.delta)), editing: null });
-    case "pick": {
-      const index = e.row ?? s.cursor;
-      const at = rows[index];
-      if (!at) return done(s);
-      const next = choose(qs, s, rows, at, true);
-      // A single-choice pick has already moved the cursor on; everything else stays on the row.
-      return done({ ...next, cursor: at.kind === "option" && !qs[at.q]!.multiSelect ? next.cursor : index });
+  const { step, cursor } = s;
+  const q = qs[step];
+  const rows = buildRows(qs, step);
+  const advance = (state: FormState) => done(goTo(qs, state, step + 1));
+  if (s.editing) {
+    if (e.type === "stopEdit") return done({ ...s, editing: false });
+    if (e.type === "confirm" && (s.others[step]?.trim() || q?.allowEmpty)) return advance(s);
+    if (e.type !== "typed") return done(s);
+    const selections = !q?.multiSelect && e.text.trim() ? { ...s.selections, [step]: new Set<number>() } : s.selections;
+    return done({ ...s, selections, others: { ...s.others, [step]: e.text } });
+  }
+
+  if (e.type === "back" && step > 0) return done(goTo(qs, s, step - 1));
+  if (e.type === "next" && q?.multiSelect) return advance(s);
+  if (e.type === "move") return done({ ...s, cursor: Math.max(0, Math.min(rows.length - 1, cursor + e.delta)) });
+  if (e.type === "edit") {
+    const other = rows.findIndex((row) => row.kind === "other");
+    return done(other < 0 ? s : { ...s, cursor: other, editing: true });
+  }
+  if (e.type !== "pick" && e.type !== "toggle" && e.type !== "confirm") return done(s);
+
+  const index = e.type === "pick" ? e.row ?? cursor : cursor;
+  const row = rows[index];
+  if (!row || (e.type === "toggle" && (row.kind !== "option" || !q?.multiSelect))) return done(s);
+  switch (row.kind) {
+    case "review": return done(goTo(qs, s, row.question));
+    case "submit": {
+      const missing = firstUnanswered(qs, s);
+      return missing < 0 ? { state: s, submit: true } : done(goTo(qs, s, missing));
     }
-    case "toggle": {
-      if (!row || s.editing !== null) return done(s);
-      return done(choose(qs, s, rows, row, false));
-    }
-    case "edit": {
-      if (!row || row.kind !== "other") return done(s);
-      return done({ ...s, editing: row.q });
-    }
-    case "stopEdit": return done({ ...s, editing: null });
-    case "typed": {
-      if (s.editing === null) return done(s);
-      const q = qs[s.editing]!;
-      // Single-select: typing an answer drops the picked option.
-      const selections = !q.multiSelect && e.text.length > 0 ? { ...s.selections, [s.editing]: new Set<number>() } : s.selections;
-      return done({ ...s, others: { ...s.others, [s.editing]: e.text }, selections });
-    }
-    case "confirm": {
-      if (row?.kind === "submit") {
-        if (!allAnswered(qs, s.selections, s.others)) {
-          // Jump to the first thing still missing instead of failing silently.
-          const missing = rows.findIndex((r) => r.kind !== "submit" && !isAnswered(qs[r.q]!, r.q, s.selections, s.others));
-          return done({ ...s, cursor: Math.max(0, missing), editing: null });
-        }
-        return { state: s, submit: true };
+    case "next": return advance(s);
+    case "other": return done({ ...s, cursor: index, editing: true });
+    case "option": {
+      if (q?.multiSelect) {
+        const chosen = new Set(s.selections[step]);
+        if (!chosen.delete(row.option)) chosen.add(row.option);
+        return done({ ...s, cursor: index, selections: { ...s.selections, [step]: chosen } });
       }
-      if (!row) return done(s);
-      if (s.editing !== null) {
-        // Enter in the inline text field answers that question and moves on.
-        const next: FormState = { ...s, editing: null };
-        return done({ ...next, cursor: nextRow(qs, rows, firstRowOfQuestion(rows, row.q) + 1, next) });
-      }
-      if (row.kind === "other") return done({ ...s, editing: row.q });
-      return done(choose(qs, s, rows, row, true));
+      return advance({
+        ...s,
+        selections: { ...s.selections, [step]: new Set([row.option]) },
+        others: { ...s.others, [step]: "" },
+      });
     }
   }
 }

@@ -17,7 +17,7 @@ import { Composer, SlashMenu } from "../agent/Composer";
 import { composerHandle } from "../agent/composer-handle";
 import { CdMenu, useCdAutocomplete } from "../agent/cd-complete";
 import { parseSlash, slashCompletion, slashMatches, slashQuery, visibleSlash } from "../agent/slash";
-import { InlinePrompt, pendingRequests } from "../agent/InlinePrompt";
+import { InlinePrompt, isInteractiveQuestionRequest, pendingRequests } from "../agent/InlinePrompt";
 import { SessionDock } from "../agent/SessionDock";
 import { TabBar } from "./TabBar";
 import { composerHeight, composerLineCount, maxComposerLines, PROMPT_KEY_BINDINGS } from "../agent/composer-size";
@@ -170,7 +170,7 @@ export function WorkspacePane({ width, height }: { width: number; height: number
   const activeAgent = workspace && tabs.active ? host?.agents[tabs.active] : undefined;
   const contentHeight = Math.max(3, height - 3);
   // A pending permission or question takes the bottom prompt slot itself (OpenCode v2).
-  const showInline = !!workspace && !dockOpen && pendingRequests(host ?? undefined, tabs.active ?? undefined).length > 0;
+  const showInline = !!workspace && !dockOpen && pendingRequests(host ?? undefined, tabs.active ?? undefined).some((r) => !isInteractiveQuestionRequest(r.request));
   // A diff takes over the pane; Esc in the DiffView clears it.
   if (workspace && diffPath && host) {
     return frame(<DiffView hostId={host.config.id} workspaceId={workspace.id} width={inner} height={Math.max(3, height - 1)} />);
