@@ -8,6 +8,8 @@ import { DEFAULT_SETTINGS } from "../src/config/settings";
 import { createUiStore, tabsKey } from "../src/stores/ui";
 import { AgentsModal } from "../src/ui/modals/simple";
 import { resolveSlash, visibleSlash } from "../src/ui/agent/slash";
+import { THEMES } from "../src/theme/themes";
+import { agentStatusGlyph } from "../src/ui/status";
 import { buildSidebarRows, projectKey, sessionKey, workspaceKey, type SessionRow, type WorkspaceRow } from "../src/ui/sidebar/model";
 
 const ws = (id: string, projectId: string, extra: Record<string, unknown> = {}) =>
@@ -141,10 +143,15 @@ describe("workspace tree model", () => {
     });
   });
 
-  test("surfaces running, requiresAttention, pendingPermissions, error and the active marker", async () => {
+  test("surfaces running, pendingPermissions ('needs you'), error, white idle bullet, and ignores idle requiresAttention", async () => {
+    const theme = THEMES[0]!;
+    // Idle bullet is white (t.text); waiting-for-input bullet is warning (t.warning).
+    expect(agentStatusGlyph("idle", false, theme)).toEqual({ glyph: "○", color: theme.text });
+    expect(agentStatusGlyph("idle", true, theme)).toEqual({ glyph: "●", color: theme.warning });
+
     const agents = {
       run: agent("run", "w1", { title: "Runner", status: "running", updatedAt: "2026-03-05T00:00:00Z" }),
-      att: agent("att", "w1", { title: "Needy", requiresAttention: true, updatedAt: "2026-03-04T00:00:00Z" }),
+      att: agent("att", "w1", { title: "FinishedIdle", requiresAttention: true, pendingPermissions: [], updatedAt: "2026-03-04T00:00:00Z" }),
       perm: agent("perm", "w1", { title: "Asker", pendingPermissions: [{ id: "p1" }, { id: "p2" }], updatedAt: "2026-03-03T00:00:00Z" }),
       err: agent("err", "w1", { title: "Broken", status: "error", updatedAt: "2026-03-02T00:00:00Z" }),
     };
@@ -167,10 +174,18 @@ describe("workspace tree model", () => {
         await Bun.sleep(25);
         await t.renderOnce();
         const frame = t.captureCharFrame();
+        const lines = frame.split("\n");
         expect(frame).toContain("running");
-        expect(frame).toContain("needs you");
         expect(frame).toContain("error");
-        expect(frame).toContain("⚠ 2"); // rolled-up permission badge on the project & session
+        expect(frame).toContain("⚠ 2"); // rolled-up permission badge on the project header
+        // Idle session with requiresAttention: true and no pendingPermissions does NOT show "needs you".
+        const idleLine = lines.find((l) => l.includes("FinishedIdle"));
+        expect(idleLine).toBeDefined();
+        expect(idleLine).not.toContain("needs you");
+        // Session with pendingPermissions DOES show "needs you".
+        const askerLine = lines.find((l) => l.includes("Asker"));
+        expect(askerLine).toBeDefined();
+        expect(askerLine).toContain("needs you");
       } finally {
         t.renderer.destroy();
       }

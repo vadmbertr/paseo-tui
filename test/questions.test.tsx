@@ -7,6 +7,8 @@ import { AppContext } from "../src/stores/context";
 import { createSessionStore } from "../src/stores/session";
 import { createSettingsStore } from "../src/stores/settings";
 import { createUiStore } from "../src/stores/ui";
+import { AppRoot, createAppState } from "../src/app-root";
+import { isInteractiveQuestionRequest } from "../src/ui/App";
 import { InlinePrompt, pendingRequests } from "../src/ui/agent/InlinePrompt";
 import { PermissionsModal } from "../src/ui/modals/PermissionsModal";
 import { WorkspacePane } from "../src/ui/workspace/WorkspacePane";
@@ -388,6 +390,149 @@ describe("question in the permissions modal and the inline prompt", () => {
       expect(t2.captureCharFrame()).toContain("Allow once");
     } finally {
       t2.renderer.destroy();
+      console.error = origError;
+    }
+  });
+
+  test("isInteractiveQuestionRequest matches structured questions and >=2 allow actions only", () => {
+    expect(isInteractiveQuestionRequest({ kind: "question" })).toBe(true);
+    expect(isInteractiveQuestionRequest({
+      kind: "tool",
+      actions: [
+        { behavior: "allow" },
+        { behavior: "allow" },
+        { behavior: "deny" },
+      ],
+    })).toBe(true);
+    expect(isInteractiveQuestionRequest({
+      kind: "tool",
+      actions: [
+        { behavior: "allow" },
+        { behavior: "deny" },
+      ],
+    })).toBe(false);
+    expect(isInteractiveQuestionRequest({ kind: "tool" })).toBe(false);
+  });
+
+  test("Esc exits 'Other' text editing without closing PermissionsModal, then second Esc closes it", async () => {
+    const h = seed(request);
+    const { t, settle, done } = await mount(h, <PermissionsModal />);
+    try {
+      t.mockInput.pressKey("1"); // Postgres -> moves to Features
+      await settle();
+      for (let i = 0; i < 3; i++) t.mockInput.pressKey("j"); // -> "Something else…"
+      await settle();
+      t.mockInput.pressEnter(); // enter "Other" text input
+      await settle();
+      t.mockInput.pressEscape(); // should only stopEdit, NOT close modal
+      await settle();
+      expect(h.ui.getState().modal).toEqual({ kind: "permissions" });
+      expect(t.captureCharFrame()).toContain("Something else…");
+      t.mockInput.pressEscape(); // now closes modal
+      await settle();
+      expect(h.ui.getState().modal).toBeNull();
+    } finally {
+      done();
+    }
+  });
+
+  test("vertical multi-action chooser wraps long labels and supports ↑↓ + Enter and 1-9 selection", async () => {
+    const chooserReq = {
+      id: "c1",
+      provider: "acp",
+      name: "choose",
+      kind: "tool",
+      title: "Select deployment strategy",
+      actions: [
+        { id: "canary", label: "Canary rollout with automated metric verification across staging clusters", behavior: "allow" },
+        { id: "bluegreen", label: "Blue-green immediate cutover with fast rollback snapshot", behavior: "allow" },
+        { id: "abort", label: "Cancel deployment", behavior: "deny" },
+      ],
+    };
+    const h = seed(chooserReq);
+    const { t, settle, done } = await mount(h, <PermissionsModal />);
+    try {
+      const frame = t.captureCharFrame();
+      const lines = frame.split("\n");
+      const firstIdx = lines.findIndex((l) => l.includes("1. Canary rollout"));
+      const secondIdx = lines.findIndex((l) => l.includes("2. Blue-green"));
+      const thirdIdx = lines.findIndex((l) => l.includes("3. Cancel deployment"));
+      expect(firstIdx).toBeGreaterThan(-1);
+      expect(secondIdx).toBeGreaterThan(firstIdx + 1); // wrapped onto continuation line, stacked vertically
+      expect(thirdIdx).toBeGreaterThan(secondIdx);
+      expect(lines[firstIdx]).toContain("staging");
+      expect(lines[firstIdx + 1]).toContain("clusters"); // wrapped text not clipped
+      expect(lines[firstIdx]).toContain("▌");
+
+      t.mockInput.pressKey("j");
+      await settle();
+      const afterDown = t.captureCharFrame().split("\n");
+      expect(afterDown.find((l) => l.includes("2. Blue-green"))).toContain("▌");
+
+      t.mockInput.pressEnter();
+      await settle();
+      expect(h.sent).toEqual([{ agentId: "a", requestId: "c1", response: { behavior: "allow", selectedActionId: "bluegreen" } }]);
+      expect(h.ui.getState().modal).toBeNull();
+    } finally {
+      done();
+    }
+
+    // 1-9 direct selection works too
+    const h2 = seed(chooserReq);
+    const m2 = await mount(h2, <PermissionsModal />);
+    try {
+      m2.t.mockInput.pressKey("3");
+      await m2.settle();
+      expect(h2.sent).toEqual([{ agentId: "a", requestId: "c1", response: { behavior: "deny", selectedActionId: "abort" } }]);
+    } finally {
+      m2.done();
+    }
+  });
+
+  test("auto-opens floating modal on a fresh active question, does not re-open after Esc, and toasts non-active sessions", async () => {
+    const origError = console.error;
+    console.error = () => {};
+    const state = createAppState();
+    state.store.actions.addHost({ id: "h", label: "Host", url: "ws://localhost/ws" });
+    state.store.actions.setActiveHost("h");
+    state.store.actions.setProjects("h", [{ projectId: "p", projectDisplayName: "Alpha" } as never]);
+    state.store.actions.setWorkspaces("h", [{
+      id: "w", projectId: "p", projectDisplayName: "Alpha", name: "w", title: "w", status: "done",
+      workspaceKind: "local_checkout", createdAt: "2026-01-01T00:00:00Z", activityAt: null, statusEnteredAt: null, pinnedAt: null, archivingAt: null,
+    } as never]);
+    const a1 = { id: "a1", workspaceId: "w", status: "running", cwd: "/r", updatedAt: "2026-03-01T00:00:00Z", title: "Active agent", provider: "claude", model: "m", pendingPermissions: [] } as never;
+    const a2 = { id: "a2", workspaceId: "w", status: "running", cwd: "/r", updatedAt: "2026-03-01T00:00:00Z", title: "Other agent", provider: "claude", model: "m", pendingPermissions: [] } as never;
+    state.store.actions.setAgents("h", [a1, a2]);
+    state.ui.actions.selectWorkspace("h", "w");
+    state.ui.actions.updateTabs("h:w", (s) => ({ ...s, tabs: ["a1", "a2"], active: "a1", mru: ["a1", "a2"] }));
+
+    const t = await testRender(<AppRoot state={state} />, { width: 110, height: 32 });
+    const settle = async () => { await Bun.sleep(25); await t.renderOnce(); };
+    try {
+      await settle();
+      expect(state.ui.getState().modal).toBeNull();
+
+      // Fresh question on active session auto-opens the floating PermissionsModal.
+      state.store.actions.upsertAgent("h", { ...(a1 as object), pendingPermissions: [request] } as never);
+      await settle();
+      expect(state.ui.getState().modal).toEqual({ kind: "permissions", agentId: "a1", requestId: "r1" });
+
+      // Esc ("later") closes the modal and subsequent agent updates do NOT re-open it in a loop.
+      t.mockInput.pressEscape();
+      await settle();
+      expect(state.ui.getState().modal).toBeNull();
+      state.store.actions.upsertAgent("h", { ...(a1 as object), updatedAt: "2026-03-01T00:00:05Z", pendingPermissions: [request] } as never);
+      await settle();
+      expect(state.ui.getState().modal).toBeNull();
+
+      // A fresh question on a non-active session keeps modal closed and shows a toast.
+      state.store.actions.upsertAgent("h", { ...(a2 as object), pendingPermissions: [{ ...request, id: "r2" }] } as never);
+      await settle();
+      expect(state.ui.getState().modal).toBeNull();
+      expect(state.ui.getState().toasts.some((toast) => toast.text.includes("Other agent asks a question"))).toBe(true);
+    } finally {
+      t.renderer.destroy();
+      await state.runtimes.disposeAll();
       console.error = origError;
     }
   });

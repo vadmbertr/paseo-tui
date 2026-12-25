@@ -43,8 +43,26 @@ describe("sidebar model", () => {
     const rows = buildSidebarRows(input({ [projectKey("h", "p1")]: true }));
     const alpha = rows.find((r) => r.kind === "project" && r.label === "alpha") as any;
     expect(alpha.collapsed).toBe(true);
-    expect(alpha.status).toBe("running");
+    expect(alpha.status).toBe("needs_input");
     expect(rows.filter((r) => r.kind === "session")).toEqual([]);
+  });
+
+  test("project status rollup ignores daemon attention/needs_input when permissions === 0", () => {
+    const rows = buildSidebarRows({
+      hostId: "h",
+      projects: { p1: { projectId: "p1", projectDisplayName: "idle-proj" } as any },
+      workspaces: {
+        w1: ws("w1", "p1", { status: "attention" }),
+        w2: ws("w2", "p1", { status: "needs_input" }),
+      },
+      agents: {
+        a1: agent("a1", "w1", { status: "idle", requiresAttention: true, pendingPermissions: [] }),
+      },
+      collapsed: {},
+    });
+    const proj = rows.find((r) => r.kind === "project" && r.label === "idle-proj") as any;
+    expect(proj.permissions).toBe(0);
+    expect(proj.status).toBeNull();
   });
 
   test("cursor helpers", () => {

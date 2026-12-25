@@ -481,17 +481,16 @@ function Row(props: {
 
   // Session: one indented line under its workspace — active bar, status glyph, title, badge.
   if (row.kind === "session") {
-    const g = agentStatusGlyph(row.status, row.requiresAttention || row.pendingPermissions > 0, t);
+    const waiting = row.pendingPermissions > 0;
+    const g = agentStatusGlyph(row.status, waiting, t);
     const bg = isCursor && focused ? t.element : undefined;
-    const badge = row.pendingPermissions > 0
-      ? { text: `⚠ ${row.pendingPermissions}`, color: t.warning }
-      : row.requiresAttention
-        ? { text: "needs you", color: t.warning }
-        : row.status === "error"
-          ? { text: "error", color: t.error }
-          : row.status === "running"
-            ? { text: "running", color: t.subtle }
-            : null;
+    const badge = waiting
+      ? { text: "needs you", color: t.warning }
+      : row.status === "error"
+        ? { text: "error", color: t.error }
+        : row.status === "running"
+          ? { text: "running", color: t.subtle }
+          : null;
     const indent = row.parentAgentId ? "    " : "  ";
     const textWidth = Math.max(4, width - 4 - indent.length - (badge ? badge.text.length + 1 : 0));
     return (

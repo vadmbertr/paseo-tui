@@ -30,6 +30,6 @@ export function agentStatusGlyph(status: string, attention: boolean, t: Theme): 
     case "closed":
       return { glyph: "·", color: t.subtle };
     default:
-      return { glyph: "○", color: t.subtle };
+      return { glyph: "○", color: t.text };
   }
 }

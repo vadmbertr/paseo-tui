@@ -64,7 +64,7 @@ export function TabBar(props: {
         const agent = agents[s.id];
         const isActive = s.id === active && !props.pickerOpen;
         const running = agent ? (agent.activeTurn !== undefined ? !!agent.activeTurn : agent.status === "running") : false;
-        const attention = !!agent?.requiresAttention || (agent?.pendingPermissions?.length ?? 0) > 0;
+        const attention = (agent?.pendingPermissions?.length ?? 0) > 0;
         return (
           <box key={s.id} flexDirection="row" flexShrink={0} marginRight={1} backgroundColor={isActive ? t.raised : undefined} onMouseDown={() => props.onSelect(s.id)}>
             <text wrapMode="none">

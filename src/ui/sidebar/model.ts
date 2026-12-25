@@ -172,6 +172,11 @@ export function buildSidebarRows(input: SidebarInput): SidebarRow[] {
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
     const permissions = g.list.reduce((n, w) => n + (stats.get(w.id)?.permissions ?? 0), 0);
     const statuses = new Set(g.list.map((w) => w.status));
+    if (permissions > 0) statuses.add("needs_input");
+    else {
+      statuses.delete("needs_input");
+      statuses.delete("attention");
+    }
     if (sessions.some((s) => s.status === "running")) statuses.add("running");
     const primary = g.list.find((w) => w.workspaceKind !== "worktree") ?? g.list[0] ?? null;
     rows.push({

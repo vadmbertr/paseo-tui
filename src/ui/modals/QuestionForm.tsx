@@ -24,7 +24,7 @@ interface Item {
   cursor: number | null;
 }
 
-export function QuestionForm({ questions, input, agentTitle, busy, error, onRespond, footerExtra }: {
+export function QuestionForm({ questions, input, agentTitle, busy, error, onRespond, onCancel, footerExtra }: {
   questions: Question[];
   /** The request's original input; answers are added to it, as Desktop does. */
   input: Record<string, unknown> | undefined;
@@ -32,6 +32,7 @@ export function QuestionForm({ questions, input, agentTitle, busy, error, onResp
   busy: boolean;
   error: string | null;
   onRespond: (response: AgentPermissionResponse, label: string) => void;
+  onCancel?: () => void;
   footerExtra?: string;
 }) {
   const t = useTheme();
@@ -60,12 +61,13 @@ export function QuestionForm({ questions, input, agentTitle, busy, error, onResp
   const editingQuestion = form.editing === null ? null : questions[form.editing];
   useKeyboard((k) => {
     if (busy) return;
-    if (editingQuestion) {
+    if (live.current.editing !== null) {
       // The inline field owns typing; Esc puts it away without losing what you typed.
       if (k.name === "escape") return apply({ type: "stopEdit" });
       if (k.name === "return") return apply({ type: "confirm" });
       return;
     }
+    if (k.name === "escape") return onCancel?.();
     if (k.name === "j" || k.name === "down") return apply({ type: "move", delta: 1 });
     if (k.name === "k" || k.name === "up") return apply({ type: "move", delta: -1 });
     if (k.name === "space") return apply({ type: "toggle" });

@@ -20,6 +20,7 @@ import { ThemePickerModal } from "./modals/simple";
 import { ConfirmModal, HelpModal, InfoModal, ModeModal, ModelModal, PaletteModal, RenameModal, AgentsModal, ThinkingModal } from "./modals/simple";
 import { SidebarMenu } from "./sidebar/ContextMenu";
 import { Sidebar, sidebarWidth } from "./sidebar/Sidebar";
+import { pendingRequests } from "./agent/InlinePrompt";
 import { StatusBar } from "./StatusBar";
 import { Toaster } from "./Toaster";
 import { useSelectedWorkspace } from "./workspace/use-workspace";
@@ -104,7 +105,7 @@ export function App() {
   const [explorerWidthOverride, setExplorerWidth] = useState<number>();
   const [terminalWidthOverride, setTerminalWidth] = useState<number>();
 
-  usePermissionToasts();
+  usePermissionToasts(tabs.active);
   usePromptQueueDrainer(ui, store, runtimes);
 
   const bodyHeight = Math.max(3, height - (statusBarHidden ? 0 : 1));
@@ -309,25 +310,52 @@ function useConfirmAction() {
   };
 }
 
-/** A toast the first time each permission request shows up (the status bar keeps the count). */
-function usePermissionToasts() {
+/** True for structured questions or ACP multi-option choosers (>= 2 allow actions). */
+export function isInteractiveQuestionRequest(request: { kind?: string; actions?: { behavior?: string }[] }): boolean {
+  if (request.kind === "question") return true;
+  return (request.actions?.filter((a) => a.behavior === "allow").length ?? 0) >= 2;
+}
+
+/** Auto-opens the floating modal for fresh active questions/choosers and toasts everything else. */
+function usePermissionToasts(activeAgentId: string | null) {
   const { ui } = useApp();
   const hostId = useSession((s) => s.activeHostId);
-  const agents = useSession((s) => (hostId ? s.hosts[hostId]?.agents : undefined));
+  const host = useSession((s) => (hostId ? s.hosts[hostId] : undefined));
+  const agents = host?.agents;
   const seen = useRef<Set<string> | null>(null);
+  const autoOpened = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!agents) return;
     const waiting = Object.values(agents).flatMap((a) =>
-      (a.pendingPermissions ?? []).map((p) => ({ id: `${a.id}:${(p as { id: string }).id}`, kind: (p as { kind?: string }).kind, agent: a.title || "A session" })),
+      (a.pendingPermissions ?? []).map((p) => {
+        const req = p as { id: string; kind?: string; actions?: { behavior?: string }[] };
+        return { id: `${a.id}:${req.id}`, req, agent: a.title || "A session" };
+      }),
     );
+    const liveKeys = new Set(waiting.map((w) => w.id));
+    for (const k of autoOpened.current) if (!liveKeys.has(k)) autoOpened.current.delete(k);
     if (seen.current === null) {
-      seen.current = new Set(waiting.map((w) => w.id)); // don't toast what was already pending at startup
+      seen.current = new Set(liveKeys); // don't toast or auto-open what was already pending at startup
+      for (const k of liveKeys) autoOpened.current.add(k);
       return;
     }
     const fresh = waiting.filter((w) => !seen.current!.has(w.id));
     for (const w of fresh) seen.current.add(w.id);
-    const asks = fresh.find((w) => w.kind === "question");
+
+    let openedKey: string | null = null;
+    const toOpen = pendingRequests(host, activeAgentId ?? undefined).find((p) => {
+      const key = `${p.agentId}:${p.request.id}`;
+      return !autoOpened.current.has(key) && isInteractiveQuestionRequest(p.request);
+    });
+    if (toOpen && ui.getState().modal === null) {
+      openedKey = `${toOpen.agentId}:${toOpen.request.id}`;
+      autoOpened.current.add(openedKey);
+      ui.actions.openModal({ kind: "permissions", agentId: toOpen.agentId, requestId: toOpen.request.id });
+    }
+
+    const toToast = fresh.filter((w) => w.id !== openedKey);
+    const asks = toToast.find((w) => isInteractiveQuestionRequest(w.req));
     if (asks) ui.actions.toast(`${asks.agent} asks a question · ctrl+x p to answer`, "info", 8000);
-    else if (fresh.length) ui.actions.toast("Permission needed · ctrl+x p to review", "info", 6000);
-  }, [agents]);
+    else if (toToast.length) ui.actions.toast("Permission needed · ctrl+x p to review", "info", 6000);
+  }, [host, agents, activeAgentId]);
 }

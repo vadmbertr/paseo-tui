@@ -1,7 +1,7 @@
 import { visibleChildren } from "../../paseo/session-family";
 import { TextAttributes } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AgentPermissionRequest, AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
 import { selection } from "../../keyboard/commands";
 import { currentAgent } from "../../paseo/agents";
@@ -9,6 +9,7 @@ import { currentPermissions, PERMISSION_CHOICES, permissionLabel, setPermissions
 import { useApp, useSession, useUi } from "../../stores/context";
 import { useTheme } from "../../theme/theme";
 import { toolBody, toolSummary } from "../agent/tool-format";
+import { wrapText } from "../explorer/pr-model";
 import { truncate } from "../text";
 import { Overlay, overlayInner } from "./Overlay";
 import { SelectList, type ListItem } from "./SelectList";
@@ -28,7 +29,7 @@ interface Pending {
 export function PermissionsModal() {
   const t = useTheme();
   const { ui, store, runtimes } = useApp();
-  const { width } = useTerminalDimensions();
+  const { width, height: termHeight } = useTerminalDimensions();
   const modal = useUi((s) => s.modal);
   const hostId = useSession((s) => s.activeHostId);
   const host = useSession((s) => (hostId ? s.hosts[hostId] : undefined));
@@ -43,9 +44,16 @@ export function PermissionsModal() {
   const requested = (p: Pending) => modal?.kind === "permissions" && modal.agentId === p.agentId && modal.requestId === p.request.id;
   pending.sort((a, b) => Number(requested(b)) - Number(requested(a)) || order(a.agentId) - order(b.agentId));
   const [index, setIndex] = useState(0);
+  const [choiceCursor, setChoiceCursor] = useState(0);
+  const choiceRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cur = pending[Math.min(index, pending.length - 1)];
+  const curKey = cur ? `${cur.agentId}:${cur.request.id}` : null;
+  useEffect(() => {
+    choiceRef.current = 0;
+    setChoiceCursor(0);
+  }, [curKey]);
   // An agent's question gets a form of its own; anything unparseable falls back to allow/deny.
   const questions = cur?.request.kind === "question" ? parseQuestions(cur.request.input) : null;
 
@@ -67,24 +75,37 @@ export function PermissionsModal() {
   };
 
   const actions = cur?.request.actions ?? [];
+  const moveChoice = (delta: number) => {
+    const next = Math.max(0, Math.min(actions.length - 1, choiceRef.current + delta));
+    choiceRef.current = next;
+    setChoiceCursor(next);
+  };
   useKeyboard((k) => {
     if (!cur && sel.agent) return; // SelectList owns Esc and Enter when picking session permissions
-    if (k.name === "escape") return ui.actions.closeModal();
-    if (!cur) return;
     if (questions) {
-      // The form owns its keys; [ ] move between waiting requests.
+      // QuestionForm owns Esc so editing "Other" only exits the text field; [ ] switch requests.
       if (k.name === "[") return setIndex((i) => Math.max(0, i - 1));
       if (k.name === "]") return setIndex((i) => Math.min(pending.length - 1, i + 1));
       return;
     }
-    if (k.name === "left" || k.name === "h") return setIndex((i) => Math.max(0, i - 1));
-    if (k.name === "right" || k.name === "l" || k.name === "tab") return setIndex((i) => Math.min(pending.length - 1, i + 1));
+    if (k.name === "escape") return ui.actions.closeModal();
+    if (!cur) return;
+    if (k.name === "left" || k.name === "h" || k.name === "[") return setIndex((i) => Math.max(0, i - 1));
+    if (k.name === "right" || k.name === "l" || k.name === "]" || (k.name === "tab" && !actions.length)) return setIndex((i) => Math.min(pending.length - 1, i + 1));
     if (actions.length) {
-      const n = Number(k.name);
+      if (k.name === "down" || k.name === "j") return moveChoice(1);
+      if (k.name === "up" || k.name === "k") return moveChoice(-1);
+      if (k.name === "return" || k.name === "enter") {
+        const a = actions[Math.min(choiceRef.current, actions.length - 1)];
+        if (a) return void respond({ behavior: a.behavior, selectedActionId: a.id } as AgentPermissionResponse, a.label);
+        return;
+      }
+      const n = /^[1-9]$/.test(k.name) ? Number(k.name) : 0;
       const a = n >= 1 && n <= actions.length ? actions[n - 1] : undefined;
       if (a) return void respond({ behavior: a.behavior, selectedActionId: a.id } as AgentPermissionResponse, a.label);
+      return;
     }
-    if (k.name === "y" || k.name === "return") return void respond({ behavior: "allow" }, "Allowed");
+    if (k.name === "y" || k.name === "return" || k.name === "enter") return void respond({ behavior: "allow" }, "Allowed");
     if (k.name === "n") return void respond({ behavior: "deny", message: "Denied from paseo-tui" }, "Denied");
   });
 
@@ -138,6 +159,7 @@ export function PermissionsModal() {
         busy={busy}
         error={error}
         onRespond={(response, label) => void respond(response, label)}
+        onCancel={() => ui.actions.closeModal()}
         footerExtra={pending.length > 1 ? ` · [ ] ${index + 1}/${pending.length}` : ""}
       />
     );
@@ -146,8 +168,22 @@ export function PermissionsModal() {
   const asTool = r.detail ? ({ type: "tool_call", callId: r.id, name: r.name, status: "running", error: null, detail: r.detail } as const) : null;
   const summary = asTool ? toolSummary(asTool as never) : null;
   const body = asTool ? toolBody(asTool as never, 8) : [];
+  const selectedChoice = Math.min(choiceCursor, Math.max(0, actions.length - 1));
+  const actionWrapped = actions.map((a) => {
+    const lines = wrapText(a.label, Math.max(8, inner - 6));
+    return lines.length ? lines : [a.label];
+  });
+  const actionLines = actions.length ? actionWrapped.reduce((n, l) => n + l.length, 0) : 1;
+  const descLines = r.description ? wrapText(r.description, inner).length : 0;
+  const summaryLines = summary ? 2 + body.length : 0;
+  const height = Math.min(Math.max(12, termHeight - 2), Math.max(12, 9 + descLines + summaryLines + actionLines + (error ? 1 : 0)));
+  const footer = busy
+    ? "sending…"
+    : actions.length
+      ? ["↑↓ pick", "⏎ confirm", "1-9 quick", ...(pending.length > 1 ? ["←→ switch"] : []), "esc later"].join(" · ")
+      : "←→ switch · esc later";
   return (
-    <Overlay title={`Permission ${index + 1}/${pending.length}`} width={76} height={Math.min(24, 12 + body.length)} footer={busy ? "sending…" : "←→ switch · esc later"}>
+    <Overlay title={`Permission ${index + 1}/${pending.length}`} width={76} height={height} footer={footer}>
       <text fg={t.subtle} wrapMode="none">{truncate(`from ${cur.agentTitle}`, inner)}</text>
       <box height={1} />
       <text fg={t.warning} attributes={TextAttributes.BOLD}>{truncate(r.title || `${r.name} wants to run`, inner)}</text>
@@ -164,19 +200,38 @@ export function PermissionsModal() {
         </box>
       ) : null}
       <box flexGrow={1} />
-      <text wrapMode="none">
-        {actions.length ? (
-          actions.map((a, i) => (
-            <span key={a.id} fg={a.behavior === "allow" ? t.success : t.error}>{`${i + 1} ${a.label}   `}</span>
-          ))
-        ) : (
-          <>
-            <span fg={t.success} attributes={TextAttributes.BOLD}>{"y Allow"}</span>
-            <span>{"     "}</span>
-            <span fg={t.error} attributes={TextAttributes.BOLD}>{"n Deny"}</span>
-          </>
-        )}
-      </text>
+      {actions.length ? (
+        <box flexDirection="column" flexShrink={0}>
+          {actions.map((a, i) => {
+            const on = i === selectedChoice;
+            const lines = actionWrapped[i]!;
+            const color = a.behavior === "allow" ? t.success : t.error;
+            const attrs = on ? TextAttributes.BOLD : TextAttributes.NONE;
+            const pad = " ".repeat(String(i + 1).length + 3);
+            return (
+              <box key={a.id} flexDirection="column" flexShrink={0} backgroundColor={on ? t.element : undefined}>
+                <text wrapMode="none">
+                  <span fg={on ? t.accent : t.subtle}>{on ? "▌" : " "}</span>
+                  <span fg={color} attributes={attrs}>{` ${i + 1}. ${lines[0]}`}</span>
+                </text>
+                {lines.slice(1).map((line, li) => (
+                  <text key={li} wrapMode="none">
+                    <span fg={on ? t.accent : t.subtle}>{on ? "▌" : " "}</span>
+                    <span fg={color} attributes={attrs}>{`${pad}${line}`}</span>
+                  </text>
+                ))}
+              </box>
+            );
+          })}
+        </box>
+      ) : (
+        <text wrapMode="none">
+          <span fg={t.success} attributes={TextAttributes.BOLD}>{"y Allow"}</span>
+          <span>{"     "}</span>
+          <span fg={t.error} attributes={TextAttributes.BOLD}>{"n Deny"}</span>
+        </text>
+      )}
+      {error ? <text fg={t.error} wrapMode="none">{truncate(error, inner)}</text> : null}
     </Overlay>
   );
 }

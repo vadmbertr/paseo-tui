@@ -192,7 +192,7 @@ export function SessionDock({ hostId, workspaceId, agentId, width, onHeight }: {
             if (dock.tab === "subagents") {
               const a = row as (typeof children)[number];
               const waiting = !!a.pendingPermissions?.length;
-              const glyph = agentStatusGlyph(a.status, waiting || !!a.requiresAttention, t);
+              const glyph = agentStatusGlyph(a.status, waiting, t);
               return (
                 <box key={a.id} height={1} backgroundColor={sel ? t.element : undefined}>
                   <text wrapMode="none">

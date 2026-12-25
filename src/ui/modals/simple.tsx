@@ -537,7 +537,7 @@ export function AgentsModal({ subagents = false }: { subagents?: boolean }) {
       label: a.title || (subagents ? "Untitled subagent" : "Untitled session"),
       detail: [a.model ?? a.provider, relativeTime(a.updatedAt)].filter(Boolean).join(" · "),
       hint: subagents ? status : a.id === tabs.active ? "current" : "",
-      marker: agentStatusGlyph(a.status, waiting || !!a.requiresAttention, t),
+      marker: agentStatusGlyph(a.status, waiting, t),
     };
   });
   useKeyboard((k) => {

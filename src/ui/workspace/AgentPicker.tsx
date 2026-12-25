@@ -30,7 +30,7 @@ export function AgentPicker(props: {
       <box height={1} />
       {agents.slice(offset, offset + rows).map((a, i) => {
         const sel = offset + i === props.cursor;
-        const dot = a.requiresAttention ? t.warning : a.status === "running" ? t.info : null;
+        const dot = (a.pendingPermissions?.length ?? 0) > 0 ? t.warning : a.status === "running" ? t.info : null;
         const meta = `${a.model ?? a.provider}  ${relativeTime(a.updatedAt)}`;
         const titleW = Math.max(8, width - meta.length - 6);
         return (
